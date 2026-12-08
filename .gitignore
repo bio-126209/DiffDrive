@@ -1,0 +1,48 @@
+# ===== Keil / MDK 构建产物 =====
+Objects/
+Listings/
+DebugConfig/
+RTE/
+*.o
+*.d
+*.crf
+*.axf
+*.hex
+*.bin
+*.map
+*.lst
+*.lnp
+*.dep
+*.iex
+*.sct
+*.uvguix.*
+*.bak
+*.scvd
+*_backup_*
+
+# ===== 未参与编译的第三方整包 =====
+Middlewares/LVGL/lvgl-release-v8.3/
+Middlewares/LVGL/LVGL/demos/
+
+# ===== 资料、文档、脚本、工具 =====
+/资料/
+/Agent/
+/上位机/
+/_backup_20261022/
+*.md
+*.html
+*.pdf
+*.xlsx
+*.docx
+/Doxyfile
+/_x.py
+/_sec34.md
+/keilkill.bat
+
+# ===== Python / 杂项 =====
+__pycache__/
+*.pyc
+/.vscode/
+Projects/.vscode/
+dist/
+*.lnk
