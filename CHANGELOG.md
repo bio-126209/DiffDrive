@@ -9,6 +9,14 @@
 
 ## 2026-12-08
 
+### 19:00–19:16 · 自有代码注释按 Doxygen 规范统一
+
+- 范围：`User/`、`Boot/User/`、`Drivers/BSP/`、`Drivers/SYSTEM/` 共 114 文件 / 690 函数；库函数与移植文件（CMSIS、Middlewares、StartUp、ILI93xx、`stm32f4xx_conf.h`）不动。
+- 修 21 个文件 126 个函数的注释缺陷：`@param` 与签名不符（`lcd_ex.c` 的 `reginit` 伪参数、`stm32f4xx_it.c` 的 `@param None`、`app_MotorCtrl.c` 的 `PublishSnapshot` 多出 `dt_us`）、非 void 漏 `@return`（`Gnss`、`HttpClient`、`ESP01S`、`lcd`、`MotorC`、`EncoderA/D` 等）、注释与函数之间空行导致不挂接。
+- 补 18 个无注释原型（`Gnss.h`、`Usart1.h`、`app_Gnss.h`、`app_Dht.h`、`boot_usart.h`）与 199 个文件级变量注释（`app_Net.c`、`app_MotorCtrl.c`、`Gnss.c`、`ESP01S.c`、`HttpClient.c` 等），变量统一用 `/**< ... */` 并标注单位/限幅/线程上下文。
+- 规范统一：删除无意义占位 `@retval 无`/`@param 无` 426 处；`@param name` 全部改成 `@param[in]`/`[out]`/`[in,out]` 共 325 处（in 659 / out 117 / in,out 32 总量）。
+- 动了 77 个文件，纯注释改动：`git diff --shortstat` = 2876 插入 / 2779 删除。验证：去注释后「非空白字符序列」逐文件比对 114/114 一致（0 失败），严格审计 0 问题，行尾风格与 BOM 状态与改前快照完全相同。`未编译`（D-029）。
+
 ### 08:16–08:21 · 仓库初始化
 
 - `Demo/` 建本地 git 仓库并推到 `git@github.com:bio-126209/DiffDrive`（SSH，`main`）。

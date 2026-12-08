@@ -55,7 +55,7 @@ static uint8_t      s_have_tid;             /* s_last_tid 是否有效 */
 /**
   * @brief  按小端读取 16 位无符号数。
   *  
-  * @param  p  指向 2 字节数据的指针
+  * @param[in] p  指向 2 字节数据的指针
   *   
   * @retval 读到的无符号 16 位值
   */
@@ -67,7 +67,7 @@ static uint16_t Imu_RdU16(const uint8_t *p)
 /**
   * @brief  按小端读取 32 位无符号数。
   *  
-  * @param  p  指向 4 字节数据的指针
+  * @param[in] p  指向 4 字节数据的指针
   *   
   * @retval 读到的无符号 32 位值
   */
@@ -83,7 +83,7 @@ static uint32_t Imu_RdU32(const uint8_t *p)
 /**
   * @brief  按小端读取 32 位有符号数。
   *  
-  * @param  p  指向 4 字节数据的指针
+  * @param[in] p  指向 4 字节数据的指针
   *   
   * @retval 读到的有符号 32 位值
   */
@@ -101,7 +101,7 @@ static int32_t Imu_RdS32(const uint8_t *p)
 /**
   * @brief  按小端读取 16 位有符号数。
   *  
-  * @param  p  指向 2 字节数据的指针
+  * @param[in] p  指向 2 字节数据的指针
   *   
   * @retval 读到的有符号 16 位值
   */
@@ -119,7 +119,7 @@ static int16_t Imu_RdS16(const uint8_t *p)
 /**
   * @brief  按帧格式累加校验和。
   *  
-  * @param  frame  整帧数据的指针
+  * @param[in] frame  整帧数据的指针
   *   
   * @retval 校验和（取低 16 位）
   */
@@ -143,9 +143,8 @@ static uint16_t Imu_Checksum(const uint8_t *frame)
 /**
   * @brief  从接收缓冲头部丢弃指定字节数（前移读指针，用于丢废帧）。
   *  
-  * @param  n  要丢弃的字节数
+  * @param[in] n  要丢弃的字节数
   *   
-  * @retval 无
   */
 static void Imu_DropFront(uint16_t n)
 {
@@ -166,8 +165,8 @@ static void Imu_DropFront(uint16_t n)
 /**
   * @brief  解析一帧的负载，把各测量值装入帧结构。
   *  
-  * @param  frame  整帧数据指针
-  * @param  out  输出结构，回填解析结果
+  * @param[in] frame  整帧数据指针
+  * @param[out] out  输出结构，回填解析结果
   *   
   * @retval 1 = 解析成功；0 = 长度或格式不符
   */
@@ -306,9 +305,8 @@ static uint8_t Imu_ParsePayload(const uint8_t *frame, Imu_Frame_t *out)
 /**
   * @brief  记录事务号，检测模块重启或帧丢失。
   *  
-  * @param  tid  本帧事务号
+  * @param[in] tid  本帧事务号
   *   
-  * @retval 无
   */
 static void Imu_TrackTid(uint32_t tid)
 {
@@ -350,9 +348,7 @@ static void Imu_TrackTid(uint32_t tid)
 /**
   * @brief  汇总当前解析状态，把结果发布到最新帧快照。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 static void Imu_Digest(void)
 {
@@ -438,9 +434,7 @@ static void Imu_Digest(void)
 /**
   * @brief  初始化解析状态、统计与帧缓冲。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void Imu_Init(void)
 {
@@ -455,9 +449,7 @@ void Imu_Init(void)
 /**
   * @brief  复位解析状态与接收游标，保留统计。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void Imu_Reset(void)
 {
@@ -469,10 +461,9 @@ void Imu_Reset(void)
 /**
   * @brief  把串口收到的字节流送入解析器，自动找帧头并校验。
   *  
-  * @param  data  本次收到的数据
-  * @param  len  数据字节数
+  * @param[in] data  本次收到的数据
+  * @param[in] len  数据字节数
   *   
-  * @retval 无
   */
 void Imu_Feed(const uint8_t *data, uint16_t len)
 {
@@ -515,8 +506,8 @@ void Imu_Feed(const uint8_t *data, uint16_t len)
 /**
   * @brief  取最近一次解析成功的帧。
   *  
-  * @param  out  输出结构，回填帧内容
-  * @param  count  输出参数，回填累计有效帧数
+  * @param[out] out  输出结构，回填帧内容
+  * @param[out] count  输出参数，回填累计有效帧数
   *   
   * @retval 1 = 取到过有效帧；0 = 尚无有效帧或参数为空
   */
@@ -538,9 +529,8 @@ uint8_t Imu_GetLatest(Imu_Frame_t *out, uint32_t *count)
 /**
   * @brief  读取解析统计（收字节、帧数、校验错、长度错等）。
   *  
-  * @param  out  输出结构，回填统计副本
+  * @param[out] out  输出结构，回填统计副本
   *   
-  * @retval 无
   */
 void Imu_GetStats(Imu_Stats_t *out)
 {
@@ -572,10 +562,10 @@ static const uint8_t s_selftest_frame_u8[] =
 /**
   * @brief  按协议拼出一帧，供自检与回环验证使用。
   *  
-  * @param  frame  输出缓冲区
-  * @param  payload  负载内容
-  * @param  plen  负载长度
-  * @param  tid  事务号
+  * @param[out] frame  输出缓冲区
+  * @param[in] payload  负载内容
+  * @param[in] plen  负载长度
+  * @param[in] tid  事务号
   *   
   * @retval 整帧字节数
   */
@@ -613,9 +603,9 @@ static uint16_t Imu_BuildFrame(uint8_t *frame, const uint8_t *payload, uint8_t p
 /**
   * @brief  判断实测值是否落在期望值的容差范围内。
   *  
-  * @param  actual  实测值
-  * @param  expect  期望值
-  * @param  tol  允许偏差
+  * @param[in] actual  实测值
+  * @param[in] expect  期望值
+  * @param[in] tol  允许偏差
   *   
   * @retval 1 = 在容差内；0 = 超出容差
   */
@@ -634,7 +624,7 @@ static uint8_t Imu_Near(float actual, float expect, float tol)
 /**
   * @brief  核对帧内各物理量是否与手册示例值一致（带容差比较）。
   *  
-  * @param  f  待核对的帧，其 valid_mask 必须覆盖核心字段
+  * @param[in] f  待核对的帧，其 valid_mask 必须覆盖核心字段
   *   
   * @retval  1 = 全部一致；0 = 字段缺失或超出容差。
   */
@@ -666,7 +656,7 @@ static uint8_t Imu_CheckDocValues(const Imu_Frame_t *f)
 /**
   * @brief  用构造帧做离线自检：（拼帧→解析→比对）。
   *  
-  * @param  fail_mask  输出参数，按位标记失败的检查项
+  * @param[out] fail_mask  输出参数，按位标记失败的检查项
   *   
   * @retval 1 = 全部通过；0 = 有检查项失败
   */

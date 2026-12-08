@@ -23,17 +23,16 @@
 /* --------------------------------------------------------------------------- */
 
 #if (APP_LOG_ENABLE != 0)
-/* 环形槽：每槽一整行，容量含结尾 NUL。静态分配，不走 FreeRTOS 堆。 */
-static char s_ring[APP_LOG_QUEUE_LEN][APP_LOG_TEXT_MAX];
+static char s_ring[APP_LOG_QUEUE_LEN][APP_LOG_TEXT_MAX]; /**< 环形槽：每槽一整行，容量含结尾 NUL，静态分配 */
 
-static volatile uint16_t s_head  = 0U;   /* 生产者写入位置 */
-static volatile uint16_t s_tail  = 0U;   /* 消费者读取位置 */
-static volatile uint16_t s_count = 0U;   /* 当前待发条数 */
+static volatile uint16_t s_head  = 0U;   /**< 生产者写入位置（环形下标 0~APP_LOG_QUEUE_LEN-1） */
+static volatile uint16_t s_tail  = 0U;   /**< 消费者读取位置（环形下标 0~APP_LOG_QUEUE_LEN-1） */
+static volatile uint16_t s_count = 0U;   /**< 当前待发条数（0~APP_LOG_QUEUE_LEN），临界区内读写 */
 #endif /* APP_LOG_ENABLE */
 
-TaskHandle_t      g_app_log_task    = 0;
-volatile uint32_t g_app_log_dropped = 0UL;
-volatile uint32_t g_app_log_sent    = 0UL;
+TaskHandle_t      g_app_log_task    = 0;      /**< 日志任务句柄，0 = 任务尚未创建（Push 走同步直发） */
+volatile uint32_t g_app_log_dropped = 0UL;    /**< 因队列满丢弃的累计行数 */
+volatile uint32_t g_app_log_sent    = 0UL;    /**< 已发出（含同步直发）的累计行数 */
 
 /* --------------------------------------------------------------------------- */
 /* 内部函数                                                                     */
@@ -41,40 +40,36 @@ volatile uint32_t g_app_log_sent    = 0UL;
 
 #if (APP_LOG_ENABLE != 0)
 /**
-  * @brief  把一条文本放进环形队列；日志任务未创建时退化为同步直发。
-  *
-  * @param  text  以 NUL 结尾的文本，NULL 或空串直接忽略
-  *
-  * @retval  1 已入队或已同步发出；0 被丢弃（队列满）
-  */
+ * @brief 把一条文本放进环形队列；日志任务未创建时退化为同步直发。
+ *
+ * @param[in]  text  以 NUL 结尾的文本，NULL 或空串直接忽略
+ * @return 1 已入队或已同步发出；0 被丢弃（队列满）
+ */
 static uint8_t App_Log_Push(const char *text);
 
 /**
-  * @brief  从环形队列取一条到调用者缓冲。
-  *
-  * @param  dst  至少 APP_LOG_TEXT_MAX 字节的输出缓冲
-  *
-  * @retval  1 取到；0 队列为空
-  */
+ * @brief 从环形队列取出一条日志到调用者缓冲。
+ *
+ * @param[out]  dst  输出缓冲，容量至少 APP_LOG_TEXT_MAX 字节
+ * @return 1 取到一行；0 队列为空
+ */
 static uint8_t App_Log_Pop(char *dst);
 
 /**
-  * @brief  日志任务：空则等通知，有则整行发出。
-  *
-  * @param  arg  未使用
-  *
-  * @retval  无（不返回）
-  */
+ * @brief 日志任务：空则等通知，有则整行发出。
+ *
+ * @param[in]  arg  未使用，固定传 0
+ * @return 无（任务不返回）
+ */
 static void App_Log_Task(void *arg);
 
 /**
- * @brief  把一行日志压入环形队列
+ * @brief 把一行文本压入环形队列，队列满则丢弃并计数。
  *
- * @param[in]     text  以 '\0' 结尾的整行文本
- *
- * @retval 1 = 入队成功，0 = 队列满（计入丢弃数）
+ * @param[in]  text  以 '\0' 结尾的整行文本，NULL 或空串直接忽略
+ * @return 1 已入队（或日志任务未建时已同步发出）；0 丢弃
+ * @note 任务上下文调用；日志任务未创建时退化为同步直发 USART1。
  */
-
 static uint8_t App_Log_Push(const char *text)
 {
     uint16_t len;
@@ -125,13 +120,12 @@ static uint8_t App_Log_Push(const char *text)
 }
 
 /**
- * @brief  从环形队列取出一行
+ * @brief 从环形队列取出一行到调用者缓冲。
  *
- * @param[out]     dst  输出缓冲，容量须 >= APP_LOG_LINE_MAX
- *
- * @retval 1 = 取到一行，0 = 队列空
+ * @param[out]  dst  输出缓冲，容量须 >= APP_LOG_TEXT_MAX 字节
+ * @return 1 取到一行；0 队列为空
+ * @note 任务上下文调用；整槽拷贝在临界区内完成，不阻塞。
  */
-
 static uint8_t App_Log_Pop(char *dst)
 {
     uint8_t got = 0U;
@@ -150,13 +144,12 @@ static uint8_t App_Log_Pop(char *dst)
 }
 
 /**
- * @brief  日志任务：无日志时阻塞等通知，有日志则整行发出
+ * @brief 日志任务：无日志时阻塞等通知，有日志则整行发出。
  *
- * 一次通知把队列里现有的行全部发完再回去等，避免每条日志一次唤醒。
- *
- * @param[in]  arg  未使用
- *
- * @retval 无（不返回）
+ * @param[in]  arg  未使用，固定传 0
+ * @return 无（任务不返回）
+ * @note 一次通知把队列里现有的行全部发完再回去等，避免每条日志一次唤醒；
+ *       独占 USART1，行内不会被其他任务插入。
  */
 static void App_Log_Task(void *arg)
 {
@@ -180,11 +173,11 @@ static void App_Log_Task(void *arg)
 #endif /* APP_LOG_ENABLE */
 
 /**
- * @brief  初始化日志队列与互斥量
+ * @brief 复位环形队列读写指针与收发计数。
  *
- * @retval 1 = 成功，0 = 队列/互斥量创建失败
+ * @return 恒为 1（保留返回值以便上层统一处理）
+ * @note 调度器启动前调用；不需要创建互斥量，临界区直接关中断。
  */
-
 uint8_t App_Log_Init(void)
 {
 #if (APP_LOG_ENABLE != 0)
@@ -201,11 +194,11 @@ uint8_t App_Log_Init(void)
 }
 
 /**
- * @brief  创建日志任务
+ * @brief 创建低优先级日志任务。
  *
- * @retval pdPASS = 成功，pdFAIL = 失败
+ * @return pdPASS 创建成功；pdFAIL 失败（堆不足）
+ * @note 必须在调度器启动后、业务开始打日志前调用。
  */
-
 BaseType_t App_Log_Create(void)
 {
 #if (APP_LOG_ENABLE != 0)
@@ -221,14 +214,11 @@ BaseType_t App_Log_Create(void)
 }
 
 /**
- * @brief  不经队列直接输出（用于复位前最后一句话）
+ * @brief 不经队列直接输出一行（用于复位前最后一句话）。
  *
- * @param[in]     text  以 '\0' 结尾的文本
- *
- * @retval 无
- * @note   阻塞式发送，不要在中断里调用。
+ * @param[in]  text  以 '\0' 结尾的文本，NULL 或空串自动忽略
+ * @note 阻塞式发送，不要在中断里调用；APP_TIMING_TEST_ENABLE 打开时整层静默。
  */
-
 void App_Log_Raw(const char *text)
 {
 #if (APP_TIMING_TEST_ENABLE != 0)
@@ -249,15 +239,11 @@ void App_Log_Raw(const char *text)
 }
 
 /**
- * @brief  格式化后按 RAW 方式直接输出
+ * @brief 格式化后按直发方式输出一行。
  *
- * @param[in]     fmt  printf 风格格式串
- * @param[in]     ...  格式参数
- *
- * @retval 无
- * @note   格式化缓冲固定长度，超长会被截断。
+ * @param[in]  fmt  printf 风格格式串，不可为 NULL；其后为可变参数
+ * @note 格式化缓冲固定 APP_LOG_TEXT_MAX 字节，超长会被截断。
  */
-
 void App_Log_Printf(const char *fmt, ...)
 {
     char    line[APP_LOG_TEXT_MAX];
@@ -276,16 +262,13 @@ void App_Log_Printf(const char *fmt, ...)
 }
 
 /**
- * @brief  带级别与标签的日志入队
+ * @brief 带级别与标签格式化一行日志并直发。
  *
- * @param[in]     level  日志级别（INFO/WARN/ERR）
- * @param[in]     tag  模块标签，可为 0
- * @param[in]     fmt  printf 风格格式串
- * @param[in]     ...  格式参数
- *
- * @retval 无
+ * @param[in]  level  日志级别（ERROR/WARN/INFO/DEBUG，决定前缀字符）
+ * @param[in]  tag    模块标签，可为 NULL（输出 "-"）
+ * @param[in]  fmt    printf 风格格式串，不可为 NULL；其后为可变参数
+ * @note 行前缀占 4~8 字节，整行超过 APP_LOG_TEXT_MAX 时截断。
  */
-
 void App_Log_Write(App_Log_Level_t level, const char *tag, const char *fmt, ...)
 {
     char        line[APP_LOG_TEXT_MAX];
@@ -320,11 +303,11 @@ void App_Log_Write(App_Log_Level_t level, const char *tag, const char *fmt, ...)
 }
 
 /**
- * @brief  读取因队列满被丢弃的行数
+ * @brief 读取因队列满被丢弃的行数。
  *
- * @retval 累计丢弃行数
+ * @return 上电以来的累计丢弃行数（0 表示未丢过）
+ * @note 读 32 位对齐变量，无需临界区。
  */
-
 uint32_t App_Log_GetDropped(void)
 {
     return g_app_log_dropped;

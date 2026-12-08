@@ -32,7 +32,6 @@
 /**
   * @brief  读取 KEYUP（PA0）电平并换算成逻辑有效值。
   *  
-  * @param  无
   *   
   * @retval 1 = 当前为按下（高电平）；0 = 松开。
   */
@@ -44,9 +43,7 @@ static uint8_t KeyUp_ReadActive(void)
 /**
   * @brief  把 KEYUP 引脚配置成下拉输入，保证松开时为低电平。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void KeyUp_Init(void)
 {
@@ -65,7 +62,6 @@ void KeyUp_Init(void)
 /**
   * @brief  直接读取引脚原始电平，不改任何状态。
   *  
-  * @param  无
   *   
   * @retval 1 = 当前为高电平（按下）；0 = 低电平。
   */

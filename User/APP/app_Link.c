@@ -85,47 +85,47 @@ typedef struct
     int32_t  out_right_rpm;
 } Link_Core_t;
 
-static Link_Core_t s_core;
+static Link_Core_t s_core;                      /**< 链路核心状态（目标/指令/斜坡后的下发值），仅在临界区内改 */
 
-static uint8_t  s_ready;        /* Link_Init 完成 */
-static uint8_t  s_selftest;     /* CRC 自测结果 */
+static uint8_t  s_ready;        /**< 1 = Link_Init 完成 */
+static uint8_t  s_selftest;     /**< CRC 自测结果：1 = 通过，0 = 失败 */
 
 /* 帧装配缓冲：字节 + 各自到达时刻，一一对应 */
-static uint8_t  s_rx_buf[LINK_FRAME_MAX];
-static uint32_t s_rx_cyc[LINK_FRAME_MAX];
-static uint16_t s_rx_len;
+static uint8_t  s_rx_buf[LINK_FRAME_MAX];       /**< 待装配帧的原始字节 */
+static uint32_t s_rx_cyc[LINK_FRAME_MAX];       /**< 与 s_rx_buf 一一对应的到达时刻（DWT 周期） */
+static uint16_t s_rx_len;                       /**< 已装配字节数（0~LINK_FRAME_MAX） */
 
 /* 编码器原始计数（只读 TIM4/TIM3->CNT，不干扰电机任务的采样器） */
-static uint16_t s_enc_b_last;
-static uint16_t s_enc_c_last;
-static uint8_t  s_enc_inited;
-static uint8_t  s_zero_run;     /* 连续"计数无变化"的拍数 */
-static uint8_t  s_zero_speed;   /* 1 = 已确认零速 */
+static uint16_t s_enc_b_last;                   /**< B 路上次原始计数（16 位回绕） */
+static uint16_t s_enc_c_last;                   /**< C 路上次原始计数（16 位回绕） */
+static uint8_t  s_enc_inited;                   /**< 1 = 已取过首拍基准，可算差值 */
+static uint8_t  s_zero_run;     /**< 连续"计数无变化"的拍数 */
+static uint8_t  s_zero_speed;   /**< 1 = 已确认零速 */
 
-static int64_t  s_count_b;      /* 累计计数（B 路） */
-static int64_t  s_count_c;
+static int64_t  s_count_b;      /**< 累计计数（B 路） */
+static int64_t  s_count_c;      /**< 累计计数（C 路） */
 
-static uint32_t s_target_dirty; /* 1 = 目标有变化，等 Link_TakeTarget 取走 */
+static uint32_t s_target_dirty; /**< 1 = 目标有变化，等 Link_TakeTarget 取走 */
 
 /* 时间基准 */
-static uint32_t s_cyc_per_ms;   /* = SystemCoreClock / 1000 */
+static uint32_t s_cyc_per_ms;   /**< 每毫秒的 DWT 周期数（= SystemCoreClock / 1000） */
 
 /* 令牌生成器（不用于安全，只用于让旧会话失效，BM.5） */
-static uint32_t s_rng_state;
+static uint32_t s_rng_state;    /**< xorshift 状态，非密码学用途 */
 
 /* 反馈序号与状态变化标记 */
-static uint32_t s_fb_seq;
-static uint32_t s_fb_pending;
-static uint32_t s_fb_ms;        /* 上次发反馈的时刻 */
+static uint32_t s_fb_seq;       /**< 反馈帧序号，每发一帧自增 */
+static uint32_t s_fb_pending;   /**< 1 = 有反馈待发（状态变化置位） */
+static uint32_t s_fb_ms;        /**< 上次发反馈的时刻（ms） */
 
 /* BAD_SESSION 回复限速 */
-static uint32_t s_badsession_cyc;
-static uint8_t  s_badsession_valid = 0U;
+static uint32_t s_badsession_cyc;         /**< 上次回 BAD_SESSION 的 DWT 周期，限速用 */
+static uint8_t  s_badsession_valid = 0U;  /**< 1 = s_badsession_cyc 已有基准 */
 
-static TaskHandle_t s_task;
+static TaskHandle_t s_task;               /**< 链路任务句柄，NULL = 未创建 */
 
 /* 统计 */
-Link_Stats_t g_app_link_stats;
+Link_Stats_t g_app_link_stats;            /**< 链路收发与异常累计计数，供 Watch/遥测只读 */
 
 /* ==========================================================================
  * 临界区
@@ -145,7 +145,7 @@ Link_Stats_t g_app_link_stats;
 
 /**
   * @brief  读小端 u16。
-  * @param  p  指向 2 字节
+  * @param[in] p  指向 2 字节
   * @retval 值
   */
 static uint16_t Link_RdU16(const uint8_t *p)
@@ -155,7 +155,7 @@ static uint16_t Link_RdU16(const uint8_t *p)
 
 /**
   * @brief  读小端 u32。
-  * @param  p  指向 4 字节
+  * @param[in] p  指向 4 字节
   * @retval 值
   */
 static uint32_t Link_RdU32(const uint8_t *p)
@@ -168,7 +168,7 @@ static uint32_t Link_RdU32(const uint8_t *p)
 
 /**
   * @brief  读小端 u64（逐字节拼，绝不做 8 字节强转）。
-  * @param  p  指向 8 字节
+  * @param[in] p  指向 8 字节
   * @retval 值
   */
 static uint64_t Link_RdU64(const uint8_t *p)
@@ -186,7 +186,7 @@ static uint64_t Link_RdU64(const uint8_t *p)
 
 /**
   * @brief  读小端 i32（补码）。
-  * @param  p  指向 4 字节
+  * @param[in] p  指向 4 字节
   * @retval 值
   */
 static int32_t Link_RdI32(const uint8_t *p)
@@ -203,9 +203,8 @@ static int32_t Link_RdI32(const uint8_t *p)
 
 /**
   * @brief  写小端 u16。
-  * @param  p  目标
-  * @param  v  值
-  * @retval 无
+  * @param[out] p  目标
+  * @param[in] v  值
   */
 static void Link_WrU16(uint8_t *p, uint16_t v)
 {
@@ -215,9 +214,8 @@ static void Link_WrU16(uint8_t *p, uint16_t v)
 
 /**
   * @brief  写小端 u32。
-  * @param  p  目标
-  * @param  v  值
-  * @retval 无
+  * @param[out] p  目标
+  * @param[in] v  值
   */
 static void Link_WrU32(uint8_t *p, uint32_t v)
 {
@@ -229,9 +227,8 @@ static void Link_WrU32(uint8_t *p, uint32_t v)
 
 /**
   * @brief  写小端 u64（逐字节，不碰对齐）。
-  * @param  p  目标
-  * @param  v  值
-  * @retval 无
+  * @param[out] p  目标
+  * @param[in] v  值
   */
 static void Link_WrU64(uint8_t *p, uint64_t v)
 {
@@ -245,9 +242,8 @@ static void Link_WrU64(uint8_t *p, uint64_t v)
 
 /**
   * @brief  写小端 i64 的高 4 字节与低 4 字节（链表只用到 i64 计数）。
-  * @param  p  目标
-  * @param  v  值
-  * @retval 无
+  * @param[out] p  目标
+  * @param[in] v  值
   */
 static void Link_WrI64(uint8_t *p, int64_t v)
 {
@@ -264,8 +260,8 @@ static void Link_WrI64(uint8_t *p, int64_t v)
 /**
   * @brief  CRC16/CCITT-FALSE：poly=0x1021、init=0xFFFF、refin=false、
   *         refout=false、xorout=0，逐位实现（不占表，1 B 约 8 次循环）。
-  * @param  data  数据首地址
-  * @param  len   长度
+  * @param[in] data  数据首地址
+  * @param[in] len   长度
   * @retval CRC 值
   *
   * @note   自测向量（必须通过）：
@@ -308,7 +304,6 @@ uint16_t Link_Crc16(const uint8_t *data, uint16_t len)
 
 /**
   * @brief  跑一次 CRC 自测向量。
-  * @param  无
   * @retval 1 = "123456789" -> 0x29B1 通过；0 = 不通过
   */
 static uint8_t Link_CrcSelfTest(void)
@@ -351,8 +346,8 @@ static uint32_t Link_NowCyc(void)
 
 /**
   * @brief  CYCCNT 差值换算成毫秒（饱和到 u16 上限）。
-  * @param  now     当前 CYCCNT
-  * @param  arrive  到达时刻 CYCCNT
+  * @param[in] now     当前 CYCCNT
+  * @param[in] arrive  到达时刻 CYCCNT
   * @retval 毫秒数，最大 65535
   * @note   32 位 CYCCNT 在 168 MHz 下 25.6 s 回绕。这里用无符号差值，
   *         只要真实间隔小于 25.6 s 就正确；超过 12.8 s（差值最高位为 1）
@@ -383,7 +378,7 @@ static uint16_t Link_AgeMs(uint32_t now, uint32_t arrive)
 
 /**
   * @brief  生成一个新会话令牌（xorshift32，非 0、且不等于旧值）。
-  * @param  old  旧令牌
+  * @param[in] old  旧令牌
   * @retval 新令牌
   * @note   不是认证密钥，只用于让旧 SESSION 失效（BM.5 原文）。
   */
@@ -425,7 +420,7 @@ static uint64_t Link_NewSession(uint64_t old)
 
 /**
   * @brief  mm/s -> 电机 RPM（四舍五入）。
-  * @param  mm_s  轮速 mm/s
+  * @param[in] mm_s  轮速 mm/s
   * @retval 目标转速 RPM
   */
 static int32_t Link_MmSToRpm(int32_t mm_s)
@@ -444,7 +439,7 @@ static int32_t Link_MmSToRpm(int32_t mm_s)
 
 /**
   * @brief  rpm×10 -> mm/s。
-  * @param  rpm_x10  转速 ×10
+  * @param[in] rpm_x10  转速 ×10
   * @retval 轮速 mm/s
   */
 static int32_t Link_RpmX10ToMmS(int32_t rpm_x10)
@@ -458,8 +453,6 @@ static int32_t Link_RpmX10ToMmS(int32_t rpm_x10)
 
 /**
   * @brief  把当前斜坡目标换算成 RPM 并标记"有变化"。
-  * @param  无
-  * @retval 无
   */
 static void Link_PublishTarget(void)
 {
@@ -491,8 +484,8 @@ static void Link_PublishTarget(void)
 
 /**
   * @brief  取当前应下发给电机的目标转速（RPM）。
-  * @param  left_rpm   输出：左轮；可为 NULL
-  * @param  right_rpm  输出：右轮；可为 NULL
+  * @param[out] left_rpm   输出：左轮；可为 NULL
+  * @param[out] right_rpm  输出：右轮；可为 NULL
   * @retval 1 = 自上次调用后有变化；0 = 无变化
   * @note   B/C 与左右的对应关系由 LINK_LEFT_IS_B 决定；未标定时按 B=左。
   */
@@ -522,9 +515,8 @@ uint8_t Link_TakeTarget(int32_t *left_rpm, int32_t *right_rpm)
 
 /**
   * @brief  立即撤权并回到安全状态（内部调用，调用方已持锁）。
-  * @param  state  目标状态（LINK_ST_LINK_LOST / LINK_ST_FAULT）
-  * @param  fault  要置位的故障位；0 表示不动 fault_bits
-  * @retval 无
+  * @param[in] state  目标状态（LINK_ST_LINK_LOST / LINK_ST_FAULT）
+  * @param[in] fault  要置位的故障位；0 表示不动 fault_bits
   * @note   清目标、清斜坡、关驱动许可、清窗口、更新令牌。
   */
 static void Link_RevokeLocked(uint8_t state, uint32_t fault)
@@ -564,12 +556,12 @@ static void Link_RevokeLocked(uint8_t state, uint32_t fault)
 
 /**
   * @brief  组一帧（头、字段、CRC、0D 0A）。
-  * @param  type     帧类型
-  * @param  seq      序号
-  * @param  session  令牌
-  * @param  value    VALUE 首地址（len 为 0 时可为 NULL）
-  * @param  len      VALUE 长度
-  * @param  out      输出缓冲，至少 22+len 字节
+  * @param[in] type     帧类型
+  * @param[in] seq      序号
+  * @param[in] session  令牌
+  * @param[in] value    VALUE 首地址（len 为 0 时可为 NULL）
+  * @param[in] len      VALUE 长度
+  * @param[out] out      输出缓冲，至少 22+len 字节
   * @retval 整帧长度
   */
 static uint16_t Link_BuildFrame(uint8_t type, uint32_t seq, uint64_t session,
@@ -602,10 +594,9 @@ static uint16_t Link_BuildFrame(uint8_t type, uint32_t seq, uint64_t session,
 
 /**
   * @brief  组并投递一条 ACK（30 B），高优先级抢在反馈前面。
-  * @param  req_type  被回的请求类型
-  * @param  result    LINK_RES_*
-  * @param  seq       回显请求里的 SEQ
-  * @retval 无
+  * @param[in] req_type  被回的请求类型
+  * @param[in] result    LINK_RES_*
+  * @param[in] seq       回显请求里的 SEQ
   */
 static void Link_SendAck(uint8_t req_type, uint8_t result, uint32_t seq)
 {
@@ -637,8 +628,7 @@ static void Link_SendAck(uint8_t req_type, uint8_t result, uint32_t seq)
 
 /**
   * @brief  对"令牌不匹配"的 SET_VEL 回一条 BAD_SESSION（限速 1 次/100 ms）。
-  * @param  seq  请求序号
-  * @retval 无
+  * @param[in] seq  请求序号
   * @note   硬约束 6 与 BM.4"SET_VEL 不逐条 ACK"的取舍：
   *         只有"令牌不匹配"这一种拒绝回 ACK，其余拒绝（重号、越界、状态不符）
   *         仍按 BM.4 静默计数；并用 100 ms 限速防止上位机每 10 ms 发一条旧令牌
@@ -662,8 +652,6 @@ static void Link_ReplyBadSession(uint32_t seq)
 
 /**
   * @brief  组并投递一条 FEEDBACK（80 B），低优先级。
-  * @param  无
-  * @retval 无
   */
 static void Link_SendFeedback(void)
 {
@@ -845,10 +833,10 @@ static uint8_t Link_IsReady(void)
 
 /**
   * @brief  把 v/w 折算成左右轮速，并做整条限幅检查。
-  * @param  v_mm_s    车体线速度
-  * @param  w_mrad    车体角速度
-  * @param  left_out  输出：左轮 mm/s
-  * @param  right_out 输出：右轮 mm/s
+  * @param[in] v_mm_s    车体线速度
+  * @param[in] w_mrad    车体角速度
+  * @param[out] left_out  输出：左轮 mm/s
+  * @param[out] right_out 输出：右轮 mm/s
   * @retval 1 = 合法；0 = 越界（整条拒绝，且不续命）
   */
 static uint8_t Link_SolveWheels(int32_t v_mm_s, int32_t w_mrad,
@@ -894,11 +882,10 @@ static uint8_t Link_SolveWheels(int32_t v_mm_s, int32_t w_mrad,
 
 /**
   * @brief  处理 ARM。
-  * @param  seq        请求序号
-  * @param  session    请求令牌
-  * @param  len        VALUE 长度
-  * @param  arrive_cyc 该帧末字节到达时刻
-  * @retval 无
+  * @param[in] seq        请求序号
+  * @param[in] session    请求令牌
+  * @param[in] len        VALUE 长度
+  * @param[in] arrive_cyc 该帧末字节到达时刻
   */
 static void Link_CmdArm(uint32_t seq, uint64_t session, uint16_t len, uint32_t arrive_cyc)
 {
@@ -972,12 +959,11 @@ static void Link_CmdArm(uint32_t seq, uint64_t session, uint16_t len, uint32_t a
 
 /**
   * @brief  处理 SET_VEL（不逐条 ACK，token 不符除外）。
-  * @param  seq        请求序号
-  * @param  session    请求令牌
-  * @param  value      VALUE 首地址
-  * @param  len        VALUE 长度
-  * @param  arrive_cyc 该帧末字节到达时刻（续命基准）
-  * @retval 无
+  * @param[in] seq        请求序号
+  * @param[in] session    请求令牌
+  * @param[in] value      VALUE 首地址
+  * @param[in] len        VALUE 长度
+  * @param[in] arrive_cyc 该帧末字节到达时刻（续命基准）
   */
 static void Link_CmdSetVel(uint32_t seq, uint64_t session, const uint8_t *value,
                            uint16_t len, uint32_t arrive_cyc)
@@ -1042,10 +1028,9 @@ static void Link_CmdSetVel(uint32_t seq, uint64_t session, const uint8_t *value,
 
 /**
   * @brief  处理 STOP / SOFT_ESTOP（不受 SESSION、SEQ 约束）。
-  * @param  seq    请求序号
-  * @param  len    VALUE 长度
-  * @param  soft   1 = SOFT_ESTOP，0 = DISARM_STOP
-  * @retval 无
+  * @param[in] seq    请求序号
+  * @param[in] len    VALUE 长度
+  * @param[in] soft   1 = SOFT_ESTOP，0 = DISARM_STOP
   */
 static void Link_CmdStop(uint32_t seq, uint16_t len, uint8_t soft)
 {
@@ -1112,10 +1097,9 @@ static void Link_CmdStop(uint32_t seq, uint16_t len, uint8_t soft)
 
 /**
   * @brief  处理 CLEAR_FAULT：只在 FAULT 中、故障源已消失且已确认停止时清。
-  * @param  seq      请求序号（必须为 1）
-  * @param  session  请求令牌
-  * @param  len      VALUE 长度
-  * @retval 无
+  * @param[in] seq      请求序号（必须为 1）
+  * @param[in] session  请求令牌
+  * @param[in] len      VALUE 长度
   */
 static void Link_CmdClearFault(uint32_t seq, uint64_t session, uint16_t len)
 {
@@ -1180,13 +1164,12 @@ static void Link_CmdClearFault(uint32_t seq, uint64_t session, uint16_t len)
 
 /**
   * @brief  帧分发入口。
-  * @param  type       帧类型
-  * @param  seq        序号
-  * @param  session    令牌
-  * @param  value      VALUE 首地址
-  * @param  len        VALUE 长度
-  * @param  arrive_cyc 该帧末字节到达时刻
-  * @retval 无
+  * @param[in] type       帧类型
+  * @param[in] seq        序号
+  * @param[in] session    令牌
+  * @param[in] value      VALUE 首地址
+  * @param[in] len        VALUE 长度
+  * @param[in] arrive_cyc 该帧末字节到达时刻
   */
 static void Link_Dispatch(uint8_t type, uint32_t seq, uint64_t session,
                           const uint8_t *value, uint16_t len, uint32_t arrive_cyc)
@@ -1233,8 +1216,7 @@ static void Link_Dispatch(uint8_t type, uint32_t seq, uint64_t session,
 
 /**
   * @brief  从装配缓冲头部丢掉 n 字节。
-  * @param  n  字节数
-  * @retval 无
+  * @param[in] n  字节数
   */
 static void Link_DropBytes(uint16_t n)
 {
@@ -1251,8 +1233,6 @@ static void Link_DropBytes(uint16_t n)
 
 /**
   * @brief  在装配缓冲里推进解析：找头 -> 读 LEN -> 收齐 -> 校验 -> 分发。
-  * @param  无
-  * @retval 无
   * @note   帧头候选失败时只丢 1 字节再找，这样重叠帧头（噪声里恰好出现
   *         AA 55）也能重新锁定；"灌 200 字节随机数仍能锁定第一帧"靠这条。
   */
@@ -1366,9 +1346,8 @@ static void Link_ParseStep(void)
 
 /**
   * @brief  把一个字节压进装配缓冲并推进解析。
-  * @param  b    字节
-  * @param  cyc  到达时刻（CYCCNT）
-  * @retval 无
+  * @param[in] b    字节
+  * @param[in] cyc  到达时刻（CYCCNT）
   */
 static void Link_PushByte(uint8_t b, uint32_t cyc)
 {
@@ -1393,8 +1372,6 @@ static void Link_PushByte(uint8_t b, uint32_t cyc)
 
 /**
   * @brief  采样两路编码器原始计数，更新累计值与零速判据（BM.6）。
-  * @param  无
-  * @retval 无
   * @note   只读 TIM4->CNT / TIM3->CNT，不调用 EncoderB_ReadSpeed()：
   *         那是"调用即推进基准"的有状态采样器，电机任务是它唯一的读取者，
   *         链路层再调一次会打乱电机的 elapsed_us 与 delta_count。
@@ -1448,9 +1425,9 @@ static void Link_UpdateZeroSpeed(void)
 
 /**
   * @brief  目标斜坡：按加速度上限逼近指令轮速，换向必须先到零。
-  * @param  cur   当前值
-  * @param  tgt   目标值
-  * @param  step  本拍最大步长
+  * @param[in] cur   当前值
+  * @param[in] tgt   目标值
+  * @param[in] step  本拍最大步长
   * @retval 新的当前值
   * @note   BM.6 要求"反转先减到零、确认零速再换向"。V1 默认禁止反转
   *         （LINK_ALLOW_REVERSE=0），这里仍按通用写法处理换向，
@@ -1488,8 +1465,6 @@ static int32_t Link_RampStep(int32_t cur, int32_t tgt, int32_t step)
 
 /**
   * @brief  控制拍钩子：由电机任务每 10 ms 调用。
-  * @param  无
-  * @retval 无
   * @note   本函数必须短：电机任务是 10 ms 闭环，这里只做
   *         采样、比较、赋值，不做串口 IO、不做浮点、不打印。
   */
@@ -1590,7 +1565,7 @@ void Link_OnControlTick(void)
 
 /**
   * @brief  链路任务：搬 FIFO -> 解析 -> 分发；按 20 ms 发反馈。
-  * @param  arg  FreeRTOS 任务参数，未使用
+  * @param[in] arg  FreeRTOS 任务参数，未使用
   * @retval 无（不返回）
   */
 void Link_Task(void *arg)
@@ -1653,8 +1628,6 @@ void Link_Task(void *arg)
 
 /**
   * @brief  初始化链路：CRC 自测、USART2、状态机、任务。
-  * @param  无
-  * @retval 无
   */
 void Link_Init(void)
 {

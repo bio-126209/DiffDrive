@@ -32,7 +32,6 @@ static uint8_t s_key1_pressed = 0U;
 /**
   * @brief  读取 KEY1 引脚电平并换算成逻辑有效值。
   *  
-  * @param  无
   *   
   * @retval 1 = 当前为按下（低电平）；0 = 松开。
   */
@@ -44,9 +43,7 @@ static uint8_t Key1_ReadActive(void)
 /**
   * @brief  把 KEY1 引脚配置成上拉输入，并清零内部按键状态。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void Key1_Init(void)
 {
@@ -67,7 +64,6 @@ void Key1_Init(void)
 /**
   * @brief  按固定周期调用一次，对当前电平做去抖并更新按下状态。
   *  
-  * @param  无
   *   
   * @retval 1 = 本次确认了一次新的按下；0 = 状态无变化。
   */
@@ -100,7 +96,6 @@ uint8_t Key1_Scan(void)
 /**
   * @brief  查询最近一次扫描确认的按下状态。
   *  
-  * @param  无
   *   
   * @retval 1 = 处于按下状态；0 = 松开。
   */
@@ -112,7 +107,6 @@ uint8_t Key1_IsPressed(void)
 /**
   * @brief  直接读取引脚原始电平，不经去抖、不改内部状态。
   *  
-  * @param  无
   *   
   * @retval 1 = 当前为低电平（按下）；0 = 高电平。
   */

@@ -64,9 +64,15 @@ static MotorC_t s_motor_c =
     0
 };
 
-Motor_t *const g_motor_c = &s_motor_c.base;
+Motor_t *const g_motor_c = &s_motor_c.base; /**< 电机 C（左轮）对外句柄，供统一接口按 Motor_t* 调用 */
 
-/* 方向：正转 = CIN1 高 / CIN2 低；反转相反。物理方向由用户上板确认。 */
+/**
+ * @brief 按方向写 CIN1/CIN2 两路电平。
+ *
+ * @param[in] forward 方向，0 反转（CIN2 高）；非 0 正转（CIN1 高）
+ * @note 正转/反转的实际转向由接线决定，首次上板需实测确认；
+ *       调用前应已将 STBY 拉低，避免换向瞬间输出脉冲。
+ */
 static void MotorC_ApplyDirection(uint8_t forward)
 {
     if (forward != 0U)
@@ -81,14 +87,23 @@ static void MotorC_ApplyDirection(uint8_t forward)
     }
 }
 
-/* 两路方向都拉低（停止态） */
+/**
+ * @brief 把 CIN1/CIN2 两路方向都拉低，进入停止态。
+ *
+ * @note 只清方向，不动 STBY 与 CCR1；完整停止流程由 MotorC_GpioSetDuty 编排。
+ */
 static void MotorC_ClearDirection(void)
 {
     Gpio_WriteLevel(&BoardPin_MotorCin1, 0U);
     Gpio_WriteLevel(&BoardPin_MotorCin2, 0U);
 }
 
-/* 使能/待机：STBY 高 = 使能，低 = 待机高阻 */
+/**
+ * @brief 使能或置为待机。
+ *
+ * @param[in] enable 0 待机（STBY 低，输出高阻，电机惯性滑行）；非 0 使能
+ * @note 由低变高使能之前，方向与 CCR1 必须已提交，否则首个周期输出旧波形。
+ */
 static void MotorC_SetStandby(uint8_t enable)
 {
     Gpio_WriteLevel(&BoardPin_MotorStby, (enable != 0U) ? 1U : 0U);
@@ -98,6 +113,14 @@ static void MotorC_SetStandby(uint8_t enable)
  * 操作表实现
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief 初始化 Motor-C 的 GPIO 与 TIM10_CH1 PWM。
+ *
+ * @param[in,out] self 电机对象指针，可为 NULL
+ * @note 顺序为 STBY 先拉低 → 方向清零 → PF6 复用 → 时基 10 kHz → CCR1=0
+ *       → 预装载并手动产生 Update → 启动计数；返回时电机仍待机不转。
+ *       时基取自 APB2 定时器时钟 168 MHz，PSC=167、ARR=99。
+ */
 static void MotorC_GpioInit(Motor_t *self)
 {
     TIM_TimeBaseInitTypeDef tb;
@@ -146,6 +169,14 @@ static void MotorC_GpioInit(Motor_t *self)
     }
 }
 
+/**
+ * @brief 设置占空比，符号表示方向，0 表示停止。
+ *
+ * @param[in,out] self         电机对象指针，可为 NULL
+ * @param[in]     duty_percent 占空比，-100~100（%），负值反转，0 停止
+ * @note 先夹限再取绝对值，避免 INT16_MIN 取反溢出；改 CCR1 后必须手动产生
+ *       Update 事件才生效，停止时 STBY 维持低电平（待机高阻，惯性滑行）。
+ */
 static void MotorC_GpioSetDuty(Motor_t *self, int16_t duty_percent)
 {
     int16_t duty = duty_percent;
@@ -195,11 +226,22 @@ static void MotorC_GpioSetDuty(Motor_t *self, int16_t duty_percent)
  * 兼容旧调用点（薄包装）
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief 初始化 Motor-C（旧接口，转调对象方法）。
+ *
+ * @note 等价于 Motor_Init(g_motor_c)；上电初始化阶段调用一次，返回时电机不转。
+ */
 void MotorC_Init(void)
 {
     Motor_Init(g_motor_c);
 }
 
+/**
+ * @brief 设置 Motor-C 占空比（旧接口，转调对象方法）。
+ *
+ * @param[in] duty_percent 占空比，-100~100（%），负值反转，0 停止
+ * @note 等价于 Motor_SetDuty(g_motor_c, duty_percent)；可在任务上下文调用。
+ */
 void MotorC_SetDuty(int16_t duty_percent)
 {
     Motor_SetDuty(g_motor_c, duty_percent);

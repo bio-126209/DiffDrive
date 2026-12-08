@@ -74,7 +74,7 @@ extern Usart6_Stats_t g_usart6_stats;
 
 /**
   * @brief  初始化 USART6 + DMA2_Stream1 + NVIC（只接收，不发送）
-  * @param  baudrate 波特率，0 表示用 USART6_BAUDRATE
+  * @param[in] baudrate 波特率，0 表示用 USART6_BAUDRATE
   * @note   依赖 NVIC 分组为 NVIC_PriorityGroup_4（main.c 已设置）；
   *         必须在任务创建之前调用（中断随时可能到来，FIFO 与统计已就绪）。
   */
@@ -88,8 +88,8 @@ uint8_t Usart6_IsReady(void);
 
 /**
   * @brief  从接收 FIFO 取数据（任务上下文）
-  * @param  dst 目标缓冲
-  * @param  cap 目标容量
+  * @param[out] dst 目标缓冲
+  * @param[in] cap 目标容量
   * @retval 实际取到的字节数，0 ~ min(cap, USART6_READ_MAX)
   * @note   内部用 PRIMASK 短临界区保护，可与中断写入并发安全调用；
   *         单次上限 USART6_READ_MAX 是为了让临界区时长可控。
@@ -116,7 +116,6 @@ uint32_t Usart6_IrqHandler(void);
 
 /**
   * @brief  关闭 USART6 的错误中断（FE/NE/ORE），保留 DMA 事件与 IDLE 中断
-  * @param  无
   * @retval 无
   * @note   仅供 T024 阶段 7 的 A/B 对照使用。DMA 接收模式下若接收脚悬空、线缆过长
   *         或对端波特率不匹配，CR3.EIE 会按"每字节一次"连续触发中断；SysTick 优先级
@@ -127,7 +126,6 @@ void Usart6_ErrorIrqDisable(void);
 
 /**
   * @brief  关死 USART6 接收链路全部中断（IDLEIE/EIE/DMA 事件/NVIC 两个向量）
-  * @param  无
   * @retval 无
   * @note   外设与 DMA 配置保持不变，仅用于 T024 阶段 9 判定 tick 丢失是否来自接收中断。
   */
@@ -135,14 +133,12 @@ void Usart6_RxIrqDisableAll(void);
 
 /**
   * @brief  只放开 DMA2_Stream1 事件中断（USART6 向量保持屏蔽），用于中断二分
-  * @param  无
   * @retval 无
   */
 void Usart6_RxIrqEnableDmaOnly(void);
 
 /**
   * @brief  只放开 USART6 向量（IDLEIE+EIE，DMA 事件与向量屏蔽），用于中断二分
-  * @param  无
   * @retval 无
   */
 void Usart6_RxIrqEnableUsartOnly(void);

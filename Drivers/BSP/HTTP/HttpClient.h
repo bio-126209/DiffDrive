@@ -104,8 +104,8 @@ typedef uint8_t  (*Http_BodyFn_t)(const uint8_t *data, uint16_t len);
 
 /**
   * @brief  初始化：绑定发送回调与正文回调
-  * @param  send  发送回调（不可为 NULL）
-  * @param  body  正文回调（可为 NULL，则只解析不取正文）
+  * @param[in] send  发送回调（不可为 NULL）
+  * @param[in] body  正文回调（可为 NULL，则只解析不取正文）
   */
 void Http_Init(Http_SendFn_t send, Http_BodyFn_t body);
 
@@ -114,10 +114,10 @@ void Http_Reset(void);
 
 /**
   * @brief  组装并发出一个 GET 请求
-  * @param  host  域名或点分 IP
-  * @param  port  端口（写进 Host 头：80 省略，其它端口带 :port）
-  * @param  path  以 '/' 开头的路径（含查询串）
-  * @param  extra 追加的自定义头（每条以 CRLF 结尾；可为 NULL）
+  * @param[in] host  域名或点分 IP
+  * @param[in] port  端口（写进 Host 头：80 省略，其它端口带 :port）
+  * @param[in] path  以 '/' 开头的路径（含查询串）
+  * @param[in] extra 追加的自定义头（每条以 CRLF 结尾；可为 NULL）
   * @retval 1 已发出；0 失败（看 Http_Result）
   * @note   连接必须已经建好（AT+CIPSTART 返回 CONNECT + OK）。
   */

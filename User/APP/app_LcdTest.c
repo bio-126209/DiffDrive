@@ -67,11 +67,11 @@ uint8_t      g_app_lcdtest_stage = 0U;          /* 0 未开始 1 五色 2 竖屏
 uint32_t     g_app_lcdtest_scan_count = 0U;     /* 任务循环计数 */
 
 /**
-  * @brief       把 16 位 ID 格式化成 "0x1234" 形式的 7 字节字符串（含结束符）
-  * @param       value : 待格式化的 ID
-  * @param       buf   : 输出缓冲，至少 7 字节
+  * @brief 把 16 位 ID 格式化成 "0x1234" 形式的 7 字节字符串（含结束符）。
+  *
+  * @param[in]  value 待格式化的 ID
+  * @param[out] buf   输出缓冲，至少 7 字节
   * @note        驱动自带的 lcd_show_xnum 只支持十进制，这里自己格式化后走字符串接口。
-  * @retval      无
   */
 static void LcdTest_FormatHex(uint16_t value, char *buf)
 {
@@ -88,9 +88,10 @@ static void LcdTest_FormatHex(uint16_t value, char *buf)
 }
 
 /**
-  * @brief       判断读回的 ID 是否为驱动已支持的类型
-  * @param       id : lcddev.id
-  * @retval      1 支持；0 不支持（含 0x0000/0xFFFF/其它）
+  * @brief 判断读回的 ID 是否为驱动已支持的类型。
+  *
+  * @param[in] id lcddev.id，取自 lcddev 结构
+  * @return 1 支持；0 不支持（含 0x0000/0xFFFF/其它）
   */
 static uint8_t LcdTest_IdSupported(uint16_t id)
 {
@@ -108,9 +109,7 @@ static uint8_t LcdTest_IdSupported(uint16_t id)
 /**
   * @brief  把当前 lcddev 的宽、高与扫描方向同步到本模块的几何缓存。
   *  
-  * @param  无
   *   
-  * @retval  无
   */
 static void LcdTest_SyncGeometry(void)
 {
@@ -122,8 +121,6 @@ static void LcdTest_SyncGeometry(void)
 /**
   * @brief       画一屏静态测试图案（按 lcddev 当前宽高自适应，竖屏/横屏共用）
   * @note        坐标全部由 width/height 推导并留 2~4 px 余量，避免越界写 GRAM。
-  * @param       无
-  * @retval      无
   */
 static void LcdTest_DrawPattern(void)
 {
@@ -189,9 +186,10 @@ static void LcdTest_DrawPattern(void)
 }
 
 /**
-  * @brief       LCD 自检任务：五色 -> 竖屏图案 -> 横屏图案 -> 停在横屏
-  * @param       pv_parameters : 未使用
-  * @retval      无（任务不返回）
+  * @brief LCD 自检任务：五色 -> 竖屏图案 -> 横屏图案 -> 停在横屏。
+  *
+  * @param[in] pv_parameters FreeRTOS 任务参数，未使用
+  * @note 任务不返回；循环里每 2 s 推进一个阶段。
   */
 static void LcdTestTask(void *pv_parameters)
 {
@@ -260,9 +258,7 @@ static void LcdTestTask(void *pv_parameters)
 /**
   * @brief  在调度器启动前确保 DWT 可用并初始化屏幕，成功后置 g_app_lcdtest_ok。
   *  
-  * @param  无
   *   
-  * @retval  无
   */
 void App_LcdTest_Init(void)
 {
@@ -302,7 +298,6 @@ void App_LcdTest_Init(void)
 /**
   * @brief       创建 LCD 自检任务
   * @note        ID 失败时仍然创建任务（任务内只空转），保证 Watch 里句柄与返回码始终可读。
-  * @param       无
   * @retval      pdPASS 或 xTaskCreate 的原始错误码
   */
 BaseType_t App_LcdTest_Create(void)

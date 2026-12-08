@@ -51,48 +51,81 @@
 #define ESP01S_IPD_PREFIX_LEN   (sizeof(ESP01S_IPD_PREFIX) - 1U)
 
 /* 私有状态 --------------------------------------------------------------- */
+/** 发送回调；Esp01s_Init 绑定，0 = 未绑定（任何发送都算失败） */
 static Esp01s_TxFn_t     s_tx  = 0;
+/** 事件回调；0 = 不上报，事件静默丢弃 */
 static Esp01s_EvtCb_t    s_cb  = 0;
+/** 当前命令事务状态（Esp01s_CmdState_t），上电为 IDLE */
 static Esp01s_CmdState_t s_state = ESP01S_CMD_IDLE;
+/** 累计统计：收发字节、行数、超时与各类丢弃计数 */
 static Esp01s_Stats_t    s_stats;
 
+/** 解析模式（Esp01s_Mode_t）：行 / 订阅头 / 订阅数据 / +IPD 头 / +IPD 数据 */
 static uint8_t  s_mode = ESP01S_MODE_LINE;
-static uint8_t  s_line_overflow = 0;         /* 当前行已超长，丢弃到行尾 */
+/** 1 = 当前行已超长，丢弃到行尾后重新同步 */
+static uint8_t  s_line_overflow = 0;
+/** 应答行缓冲，'\0' 结尾，最长 ESP01S_LINE_MAX-1 个字符 */
 static char     s_line[ESP01S_LINE_MAX];
+/** 行缓冲有效长度，单位字节，范围 0..ESP01S_LINE_MAX-1 */
 static uint16_t s_line_len = 0;
 
+/** 最近一条订阅消息的主题，'\0' 结尾 */
 static char     s_topic[ESP01S_TOPIC_MAX];
+/** 订阅消息负载暂存，按声明长度收齐后一次性交付 */
 static uint8_t  s_payload[ESP01S_PAYLOAD_MAX];
+/** s_payload 已收字节数，单位字节 */
 static uint16_t s_payload_len = 0;
+/** 当前订阅消息还差多少字节收完，单位字节 */
 static uint16_t s_sub_remain = 0;
-static uint8_t  s_sub_drop = 0;              /* 超限：只按长度丢弃，不缓存 */
+/** 1 = 本条消息超限，只按长度丢弃、不缓存 */
+static uint8_t  s_sub_drop = 0;
 
-static char     s_cmd_echo[ESP01S_CMD_MAX];  /* 在途命令原文，用于识别回显 */
+/** 在途命令原文，用于识别模块回显 */
+static char     s_cmd_echo[ESP01S_CMD_MAX];
+/** s_cmd_echo 的有效长度，单位字节 */
 static uint16_t s_cmd_echo_len = 0;
+/** 1 = s_cmd_echo 有效，可用来识别回显 */
 static uint8_t  s_cmd_echo_valid = 0;
 
-static uint8_t  s_expect_prompt = 0;         /* RAW：前缀的 OK 不算完成 */
-static uint8_t  s_swallow_next_ok = 0;       /* 下一行若是 OK，属于上一条的回执收尾 */
+/** 1 = 正在等 '>'，此时前缀的 OK 不算事务完成 */
+static uint8_t  s_expect_prompt = 0;
+/** 1 = 下一行若是 OK，属于上一条命令的回执收尾 */
+static uint8_t  s_swallow_next_ok = 0;
 
-static uint8_t  s_swallow_hops = 0;          /* 收尾 OK 期待已跨越的 Feed 批次数 */
-static uint8_t  s_discard_stale = 0;         /* 超时后的迟到应答隔离窗口 */
-static Esp01s_TickFn_t s_tick_fn = 0;        /* 可选毫秒时间源：给隔离窗口设上限 */
-static uint32_t s_stale_until = 0U;          /* 隔离窗口到期时刻（ms） */
+/** 收尾 OK 期待已跨越的 Feed 批次数 */
+static uint8_t  s_swallow_hops = 0;
+/** 1 = 处于超时后的迟到应答隔离窗口 */
+static uint8_t  s_discard_stale = 0;
+/** 可选毫秒时间源，给隔离窗口设上限；0 = 未注册 */
+static Esp01s_TickFn_t s_tick_fn = 0;
+/** 隔离窗口到期时刻，单位 ms（以 s_tick_fn 为基准） */
+static uint32_t s_stale_until = 0U;
 
+/** MQTTPUBRAW 负载暂存，等 '>' 后原样写出 */
 static uint8_t  s_raw_data[ESP01S_PAYLOAD_MAX];
+/** s_raw_data 待发字节数，单位字节 */
 static uint16_t s_raw_len = 0;
+/** s_raw_data 已写出字节数，单位字节 */
 static uint16_t s_raw_sent = 0;
 
-static uint8_t  s_cip_data[ESP01S_CIPSEND_MAX];  /* CIPSEND 报文暂存：要等 '>' 才能发 */
+/** CIPSEND 报文暂存，等 '>' 后才能发 */
+static uint8_t  s_cip_data[ESP01S_CIPSEND_MAX];
+/** s_cip_data 待发字节数，范围 1..ESP01S_CIPSEND_MAX */
 static uint16_t s_cip_len = 0;
+/** s_cip_data 已写出字节数，单位字节 */
 static uint16_t s_cip_sent = 0;
-static uint8_t  s_prompt_is_cip = 0;             /* '>' 之后要发的是 CIPSEND 数据而非 MQTT */
+/** 1 = '>' 之后发的是 CIPSEND 数据，0 = MQTT 负载 */
+static uint8_t  s_prompt_is_cip = 0;
 
-static Esp01s_RxSink_t s_rx_sink = 0;            /* TCP 数据接收 sink（未注册则丢弃） */
-static uint32_t s_ipd_remain = 0U;               /* 当前 +IPD 包尚未交出的字节数 */
+/** TCP 数据接收 sink；0 = 未注册，数据丢弃 */
+static Esp01s_RxSink_t s_rx_sink = 0;
+/** 当前 +IPD 包尚未交出的字节数，单位字节 */
+static uint32_t s_ipd_remain = 0U;
 
-static char     s_send[ESP01S_CMD_MAX];      /* 组包缓冲：命令 + CRLF 一次发出 */
-static char     s_build[ESP01S_CMD_MAX];     /* 参数拼串缓冲 */
+/** 组包缓冲：命令 + CRLF 一次发出，避免被别的写者插入 */
+static char     s_send[ESP01S_CMD_MAX];
+/** 参数拼串缓冲，供 snprintf 组命令用 */
+static char     s_build[ESP01S_CMD_MAX];
 
 /* 私有函数原型 ----------------------------------------------------------- */
 static void     Esp01s_ClearState(void);
@@ -116,15 +149,14 @@ static uint8_t  Esp01s_BeginBuilt(int n);
 /* ---------------------------------------------------------------------- */
 
 /**
-  * @brief  向注册的事件回调上报一个事件；未注册回调时静默丢弃。
-  *  
-  * @param  evt  事件类型
-  * @param  topic  事件附带的文本（URC 行或主题），可为 NULL
-  * @param  payload  事件附带的数据，可为 NULL
-  * @param  len  数据长度，0 表示无数据
-  *   
-  * @retval 无
-  */
+ * @brief  向注册的事件回调上报一个事件。
+ *
+ * @param[in]  evt      事件类型
+ * @param[in]  topic    附带文本（URC 行或主题），可为 NULL
+ * @param[in]  payload  附带数据，可为 NULL
+ * @param[in]  len      数据长度，单位字节，0 表示无数据
+ * @note   未注册回调时静默丢弃；回调在 Esp01s_Feed 上下文里同步执行，不得阻塞。
+ */
 static void Esp01s_Emit(Esp01s_Event_t evt, const char *topic,
                         const uint8_t *payload, uint16_t len)
 {
@@ -135,13 +167,13 @@ static void Esp01s_Emit(Esp01s_Event_t evt, const char *topic,
 }
 
 /**
-  * @brief  把一整段数据写到发送回调，处理短写与重复发送。
-  *  
-  * @param  data  待发送数据
-  * @param  len  字节数
-  *   
-  * @retval 1 = 全部写出；0 = 短写导致发送失败
-  */
+ * @brief  把一整段数据写到发送回调并做短写判定。
+ *
+ * @param[in]  data  待发送数据，len 为 0 时可不校验
+ * @param[in]  len   字节数
+ * @return 1 = 全部写出或无需发送；0 = 回调未注册或短写（已计入 tx_fail）
+ * @note   不重发，由上层超时重试。
+ */
 static uint8_t Esp01s_SendAll(const uint8_t *data, uint16_t len)
 {
     uint16_t n;
@@ -166,15 +198,14 @@ static uint8_t Esp01s_SendAll(const uint8_t *data, uint16_t len)
     return 1U;
 }
 
-/* 参数体检：CR/LF 会打断命令注入出第二条命令；引号会破坏 AT 的引号配对 */
 /**
-  * @brief  检查字符串是否含有会破坏 AT 语法的字符。
-  *  
-  * @param  s  待检查的字符串
-  * @param  reject_quote  非 0 时同时拒绝双引号（用于主题与 SSID）
-  *   
-  * @retval 1 = 含非法字符；0 = 合法
-  */
+ * @brief  检查字符串是否含会破坏 AT 语法的字符。
+ *
+ * @param[in]  s             待检查的 '\0' 结尾串，NULL 视为非法
+ * @param[in]  reject_quote  非 0 时同时拒绝双引号（主题、SSID、账号用）
+ * @return 1 = 含 CR/LF/反斜杠（或双引号）；0 = 合法
+ * @note   CR/LF 会截断命令并注入第二条 AT，必须先拦住再拼串。
+ */
 static uint8_t Esp01s_HasIllegal(const char *s, uint8_t reject_quote)
 {
     const char *p;
@@ -198,12 +229,12 @@ static uint8_t Esp01s_HasIllegal(const char *s, uint8_t reject_quote)
 }
 
 /**
-  * @brief  去掉行首尾的空白字符。
-  *  
-  * @param  l  可修改的行缓冲
-  *   
-  * @retval 修剪后的字符串起点（仍是同一缓冲内）
-  */
+ * @brief  就地去掉行首尾的空格与制表符。
+ *
+ * @param[in,out]  l  可修改的行缓冲，'\0' 结尾
+ * @return 修剪后的字符串起点，仍指向同一缓冲内部
+ * @note   首部前移用 memmove，语义上等价于原地左移。
+ */
 static char *Esp01s_Trim(char *l)
 {
     char *p = l;
@@ -227,26 +258,25 @@ static char *Esp01s_Trim(char *l)
     return l;
 }
 
-/* 结果判定只用整行相等：绝不用 strstr，否则 payload/主题里带 "OK" 就能骗过状态机 */
 /**
-  * @brief  判断该行是否为成功类结束行（精确匹配，不用子串搜索）。
-  *  
-  * @param  l  已修剪的应答行
-  *   
-  * @retval 1 = 是成功结束行；0 = 不是
-  */
+ * @brief  判断是否为成功类结束行。
+ *
+ * @param[in]  l  已修剪的应答行
+ * @return 1 = 整行等于 "OK"；0 = 其他
+ * @note   只用整行相等，绝不用子串搜索，避免负载里的 "OK" 骗过状态机。
+ */
 static uint8_t Esp01s_IsFinalOk(const char *l)
 {
     return (uint8_t)(strcmp(l, "OK") == 0);
 }
 
 /**
-  * @brief  判断该行是否为失败类结束行（ERROR、FAIL、SEND FAIL 等）。
-  *  
-  * @param  l  已修剪的应答行
-  *   
-  * @retval 1 = 是失败结束行；0 = 不是
-  */
+ * @brief  判断是否为失败类结束行。
+ *
+ * @param[in]  l  已修剪的应答行
+ * @return 1 = 是失败行；0 = 不是
+ * @note   认 ERROR、FAIL、SEND FAIL、busy p...、no ip、ERR CODE: 前缀与 +MQTTPUB:FAIL。
+ */
 static uint8_t Esp01s_IsFinalFail(const char *l)
 {
     if (strcmp(l, "ERROR") == 0)          { return 1U; }
@@ -259,14 +289,15 @@ static uint8_t Esp01s_IsFinalFail(const char *l)
     return 0U;
 }
 
-/* URC：不受事务状态影响，任何时刻都要处理（掉线事件尤其不能漏） */
 /**
-  * @brief  识别并处理主动上报行（ready、联网状态、MQTT 连接状态）。
-  *  
-  * @param  l  已修剪的应答行
-  *   
-  * @retval 1 = 已作为 URC 处理；0 = 不是 URC
-  */
+ * @brief  识别并上报主动上报行（URC）。
+ *
+ * @param[in]  l  已修剪的应答行
+ * @return 1 = 已作为 URC 处理；0 = 不是 URC
+ * @note   认 ready、WIFI CONNECTED / GOT IP / DISCONNECT、+MQTTCONNECTED:、
+ *         +MQTTDISCONNECTED:、CONNECT / ALREADY CONNECTED、CLOSED。
+ *         URC 不受事务状态影响，迟到应答隔离窗口内也必须生效。
+ */
 static uint8_t Esp01s_DispatchUrc(const char *l)
 {
     if (strcmp(l, "ready") == 0)
@@ -310,12 +341,12 @@ static uint8_t Esp01s_DispatchUrc(const char *l)
 }
 
 /**
-  * @brief  结束当前事务：置成功/失败状态并发出对应事件。
-  *  
-  * @param  ok  1 = 成功；0 = 失败
-  *   
-  * @retval 无
-  */
+ * @brief  结束当前事务并发出成功/失败事件。
+ *
+ * @param[in]  ok  1 = 成功；0 = 失败
+ * @note   WAIT 态若仍在等 '>'，前缀的 OK 不算完成；PROMPT 态收到结果行说明数据没写完，
+ *         按失败处理；空闲态收到孤立结果行只计数（stale_dropped 或 stray_ok），不改状态。
+ */
 static void Esp01s_Finalize(uint8_t ok)
 {
     if (s_state == ESP01S_CMD_WAIT)
@@ -352,12 +383,11 @@ static void Esp01s_Finalize(uint8_t ok)
 }
 
 /**
-  * @brief  把一整行分派到回显、迟到应答、URC、结果行或未知分支。
-  *  
-  * @param  无
-  *   
-  * @retval 无
-  */
+ * @brief  把一整行分派到回显、迟到应答、URC、结果行或未知分支。
+ *
+ * @note   顺序固定：空行、命令回显、隔离窗口、收尾 OK、URC、+MQTTPUB 结果、SEND OK、
+ *         通用 OK/失败、未知行上报。改顺序会破坏迟到应答与尾随 OK 的判定。
+ */
 static void Esp01s_DispatchLine(void)
 {
     char *l = Esp01s_Trim(s_line);
@@ -468,12 +498,11 @@ static void Esp01s_DispatchLine(void)
 }
 
 /**
-  * @brief  把已按声明长度收齐的订阅消息交给回调，并复位子消息状态。
-  *  
-  * @param  无
-  *   
-  * @retval 无
-  */
+ * @brief  交付一条已按声明长度收齐的订阅消息并复位子消息状态。
+ *
+ * @note   超限（s_sub_drop）只计 sub_drop 不交付；交付后回 MODE_LINE，
+ *         不拦后续结果行，正在等应答的命令仍能正常结束。
+ */
 static void Esp01s_DeliverSub(void)
 {
     if (s_sub_drop != 0U)
@@ -497,14 +526,12 @@ static void Esp01s_DeliverSub(void)
      * 若当前没有活动事务，它会在收尾分支按“孤立结果”计入 stray_ok。 */
 }
 
-/* 头部解析：+MQTTSUBRECV:<LinkID>,"<topic>",<len>,   —— 成功即切 MODE_SUBDATA */
 /**
-  * @brief  解析加号订阅头（链路号、主题、长度），只在分隔点被调用。
-  *  
-  * @param  无
-  *   
-  * @retval 无
-  */
+ * @brief  解析 "+MQTTSUBRECV:" 头的链路号、主题与长度字段。
+ *
+ * @note   在收到逗号时调用；只有逗号正好是本行最后一字节才算头收完，成功后切
+ *         MODE_SUBDATA。主题为空或负载超限时置 s_sub_drop，按长度整段丢弃。
+ */
 static void Esp01s_TryParseSubHdr(void)
 {
     uint16_t i = ESP01S_SUB_PREFIX_LEN;
@@ -592,15 +619,12 @@ static void Esp01s_TryParseSubHdr(void)
     }
 }
 
-/* +IPD 头部解析：+IPD,<link>,<len>:  或  +IPD,<len>:  —— 成功即切 MODE_IPDDATA */
 /**
-  * @brief  解析 "+IPD," 之后的链路号与长度字段，遇 ':' 调用。
-  *
-  * @param  无
-  *
-  * @retval 无
-  * @note   解析失败按行处理（随后超长丢弃），绝不让一个坏包头把解析器卡死。
-  */
+ * @brief  解析 "+IPD," 之后的链路号与长度字段。
+ *
+ * @note   带链路号与不带号两种格式都认；本工程只用一条链路，字节一律交给同一 sink。
+ *         解析失败按坏包头计 ipd_bad 并回到行解析，不让坏包卡死解析器。
+ */
 static void Esp01s_TryParseIpdHdr(void)
 {
     uint16_t i = ESP01S_IPD_PREFIX_LEN;
@@ -674,14 +698,12 @@ bad:
     s_line_len = 0U;
 }
 
-/* '>' 提示符：把 RAW 数据按声明长度写出（不补 CRLF） */
 /**
-  * @brief  处理大于号提示符：进入 RAW 数据发送阶段。
-  *  
-  * @param  无
-  *   
-  * @retval 无
-  */
+ * @brief  处理 '>' 提示符：把暂存数据写出并进入等待结果阶段。
+ *
+ * @note   CIPSEND 与 MQTTPUBRAW 共用此入口，由 s_prompt_is_cip 区分；
+ *         数据按声明长度原样写出，不补 CRLF。写完后回 WAIT 等 SEND OK 或 +MQTTPUB 结果。
+ */
 static void Esp01s_OnPrompt(void)
 {
     s_state = ESP01S_CMD_PROMPT;
@@ -721,12 +743,10 @@ static void Esp01s_OnPrompt(void)
 }
 
 /**
-  * @brief  清空事务状态、缓冲游标与一次性标志。
-  *  
-  * @param  无
-  *   
-  * @retval 无
-  */
+ * @brief  清空事务状态、缓冲游标与所有一次性标志。
+ *
+ * @note   不动 s_tx / s_cb / s_tick_fn / s_rx_sink 与统计；由 Init 与 Reset 调用。
+ */
 static void Esp01s_ClearState(void)
 {
     s_mode = ESP01S_MODE_LINE;
@@ -756,13 +776,12 @@ static void Esp01s_ClearState(void)
 /* ---------------------------------------------------------------------- */
 
 /**
-  * @brief  注册发送函数与事件回调，并把状态机复位到空闲。
-  *  
-  * @param  tx  发送函数，把字节写入串口
-  * @param  cb  事件回调，可为 NULL
-  *   
-  * @retval 无
-  */
+ * @brief  注册发送函数与事件回调并把状态机复位。
+ *
+ * @param[in]  tx  发送函数，把字节写入串口
+ * @param[in]  cb  事件回调，可为 NULL（不上报）
+ * @note   同时清零统计；行缓冲与主题缓冲首字节置 0，保证 GetLine/GetTopic 随时返回合法串。
+ */
 void Esp01s_Init(Esp01s_TxFn_t tx, Esp01s_EvtCb_t cb)
 {
     s_tx = tx;
@@ -776,12 +795,10 @@ void Esp01s_Init(Esp01s_TxFn_t tx, Esp01s_EvtCb_t cb)
 }
 
 /**
-  * @brief  复位事务状态机与解析器（不重启模块、不动模块内配置）。
-  *  
-  * @param  无
-  *   
-  * @retval 无
-  */
+ * @brief  复位事务状态机与解析器，不重启模块。
+ *
+ * @note   只清软件状态，不发送任何 AT，也不改模块内配置。
+ */
 void Esp01s_Reset(void)
 {
     Esp01s_ClearState();
@@ -790,28 +807,21 @@ void Esp01s_Reset(void)
 }
 
 /**
-  * @brief  查询是否有命令事务在途。
-  *  
-  * @param  无
-  *   
-  * @retval 1 = 在途；0 = 空闲
-  */
+ * @brief  查询是否有命令事务在途。
+ *
+ * @return 1 = 处于 WAIT 或 PROMPT 阶段；0 = 空闲
+ */
 uint8_t Esp01s_IsBusy(void)
 {
     return (uint8_t)((s_state == ESP01S_CMD_WAIT) || (s_state == ESP01S_CMD_PROMPT));
 }
 
 /**
-  * @brief  隔离窗口到期检查：注册了时间源时，超过 ESP01S_STALE_GUARD_MS 就自动关闭。
-  *
-  * 窗口不能只靠"吃到一条旧结果"关闭：旧结果可能永远不来（模块已经复位），
-  * 那样会永久吞掉后续命令的真应答；也不能靠新命令开始时无条件清零（那会让
-  * 迟到的旧应答正好落进新事务）。所以这里用时间给它一个上界。
-  *
-  * @param  无
-  *
-  * @retval 无
-  */
+ * @brief  检查迟到应答隔离窗口是否到期并关闭。
+ *
+ * @note   窗口不能只靠"吃到旧结果"关闭：旧结果可能永远不来，会永久吞掉后续真应答；
+ *         未注册时间源时保守地不关闭，等旧结果或下次超时重置。
+ */
 static void Esp01s_GuardClose(void)
 {
     if (s_discard_stale == 0U)
@@ -830,12 +840,11 @@ static void Esp01s_GuardClose(void)
 }
 
 /**
-  * @brief  查询是否仍处在迟到应答隔离窗口内。
-  *
-  * @param  无
-  *
-  * @retval  1 = 仍在窗口内（上层应先等待再重发）；0 = 不在窗口内
-  */
+ * @brief  查询是否仍在迟到应答隔离窗口内。
+ *
+ * @return 1 = 仍在窗口内，上层应先等待再重发；0 = 不在窗口内
+ * @note   查询前会先做一次到期检查。
+ */
 uint8_t Esp01s_GuardBusy(void)
 {
     Esp01s_GuardClose();
@@ -843,12 +852,11 @@ uint8_t Esp01s_GuardBusy(void)
 }
 
 /**
-  * @brief  注册毫秒时间源（可选）。
-  *
-  * @param  fn  返回单调递增毫秒数的函数；传 0 表示取消注册
-  *
-  * @retval 无
-  */
+ * @brief  注册毫秒时间源，供隔离窗口设上限。
+ *
+ * @param[in]  fn  返回单调递增毫秒数的函数；传 0 取消注册
+ * @note   取消注册时同时清掉窗口到期时刻。
+ */
 void Esp01s_SetTickFn(Esp01s_TickFn_t fn)
 {
     s_tick_fn = fn;
@@ -859,24 +867,22 @@ void Esp01s_SetTickFn(Esp01s_TickFn_t fn)
 }
 
 /**
-  * @brief  返回当前事务状态。
-  *  
-  * @param  无
-  *   
-  * @retval 当前状态枚举值
-  */
+ * @brief  查询当前事务状态。
+ *
+ * @return 事务状态枚举（IDLE、WAIT、PROMPT、DONE 各态、NEED_RESET）
+ */
 Esp01s_CmdState_t Esp01s_GetState(void)
 {
     return s_state;
 }
 
 /**
-  * @brief  发起一条普通 AT 命令事务；参数非法或已有事务在途时拒绝。
-  *  
-  * @param  cmd  完整命令文本，不含结尾回车换行
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝（在途、需复位、参数非法或发送失败）
-  */
+ * @brief  发起一条普通 AT 命令事务。
+ *
+ * @param[in]  cmd  完整命令文本，不含结尾 CRLF，长度 < ESP01S_CMD_MAX-2
+ * @return 1 = 已发出；0 = 被拒绝（在途、需复位、隔离窗口内、参数非法或发送失败）
+ * @note   命令与 CRLF 一次写出，避免被别的写者插入；原文存一份用于识别回显。
+ */
 uint8_t Esp01s_Begin(const char *cmd)
 {
     uint16_t len;
@@ -941,14 +947,15 @@ uint8_t Esp01s_Begin(const char *cmd)
 }
 
 /**
-  * @brief  发起 RAW 发布事务，并把负载暂存到内部缓冲等待提示符。
-  *  
-  * @param  topic  发布主题
-  * @param  payload  负载数据
-  * @param  len  负载长度，不得超过上限
-  *   
-  * @retval 1 = 已发出命令；0 = 被拒绝
-  */
+ * @brief  发起 RAW 发布事务，并把负载暂存到内部缓冲等待 '>'。
+ *
+ * @param[in]  topic    发布主题，非空，长度 < ESP01S_TOPIC_MAX
+ * @param[in]  payload  负载数据，len 为 0 时可为 NULL
+ * @param[in]  len      负载长度，单位字节，不超过 ESP01S_PAYLOAD_MAX
+ * @return 1 = 命令已发出；0 = 被拒绝（参数非法、在途、窗口内或发送失败）
+ * @note   负载必须先复制进静态区：出包要等 '>'，不能依赖调用方缓冲的寿命。
+ *         前缀的 OK 不算完成，真正结果要等 '>' 之后的 +MQTTPUB 结果。
+ */
 uint8_t Esp01s_BeginPubRaw(const char *topic, const uint8_t *payload, uint16_t len)
 {
     int n;
@@ -1028,12 +1035,11 @@ uint8_t Esp01s_BeginPubRaw(const char *topic, const uint8_t *payload, uint16_t l
 }
 
 /**
-  * @brief  事务超时处理：普通命令转为超时并隔离迟到应答，RAW 阶段转为需复位。
-  *  
-  * @param  无
-  *   
-  * @retval 无
-  */
+ * @brief  事务超时处理。
+ *
+ * @note   PROMPT 阶段超时转 NEED_RESET：数据只写出一部分，模块仍在等剩余字节；
+ *         WAIT 阶段转 DONE_TIMEOUT 并打开隔离窗口吃掉迟到应答，有毫秒时间源时给窗口设上界。
+ */
 void Esp01s_Timeout(void)
 {
     if (s_state == ESP01S_CMD_PROMPT)
@@ -1061,13 +1067,14 @@ void Esp01s_Timeout(void)
 }
 
 /**
-  * @brief  把串口收到的字节流喂给行解析与子消息解析。
-  *  
-  * @param  data  本次收到的数据
-  * @param  len  字节数
-  *   
-  * @retval 无
-  */
+ * @brief  把串口收到的字节流喂给解析器。
+ *
+ * @param[in]  data  本次收到的数据，NULL 时忽略
+ * @param[in]  len   字节数，0 时忽略
+ * @note   TCP 数据段（+IPD）与订阅负载只按声明长度整块消费，绝不做文本匹配；
+ *         行尾只认 CR，LF 视为 CRLF 的第二字节直接丢弃；
+ *         收尾 OK 的期待最多跨 ESP01S_SWALLOW_MAX_HOPS 批数据，超时即作废。
+ */
 void Esp01s_Feed(const uint8_t *data, uint16_t len)
 {
     uint16_t i = 0U;
@@ -1257,36 +1264,30 @@ void Esp01s_Feed(const uint8_t *data, uint16_t len)
 }
 
 /**
-  * @brief  返回最近一次完成的应答行。
-  *  
-  * @param  无
-  *   
-  * @retval 以 0 结尾的行文本
-  */
+ * @brief  返回最近一次收完的应答行。
+ *
+ * @return 指向内部行缓冲的 '\0' 结尾串，下一次应答即被覆盖
+ */
 const char *Esp01s_GetLine(void)
 {
     return s_line;
 }
 
 /**
-  * @brief  返回最近一条订阅消息的主题。
-  *  
-  * @param  无
-  *   
-  * @retval 以 0 结尾的主题文本
-  */
+ * @brief  返回最近一条订阅消息的主题。
+ *
+ * @return 指向内部主题缓冲的 '\0' 结尾串，下一条消息即被覆盖
+ */
 const char *Esp01s_GetTopic(void)
 {
     return s_topic;
 }
 
 /**
-  * @brief  读取解析与事务统计（收字节、行数、超限、溢出、超时等）。
-  *  
-  * @param  stats  输出结构，回填统计副本
-  *   
-  * @retval 无
-  */
+ * @brief  读取解析与事务统计的副本。
+ *
+ * @param[out]  stats  输出结构指针，NULL 时忽略
+ */
 void Esp01s_GetStats(Esp01s_Stats_t *stats)
 {
     if (stats == 0)
@@ -1297,12 +1298,10 @@ void Esp01s_GetStats(Esp01s_Stats_t *stats)
 }
 
 /**
-  * @brief  清零解析与事务统计。
-  *  
-  * @param  无
-  *   
-  * @retval 无
-  */
+ * @brief  把解析与事务统计清零。
+ *
+ * @note   按字节整体清零，新增字段无需改函数体。
+ */
 void Esp01s_ResetStats(void)
 {
     uint8_t *p = (uint8_t *)&s_stats;
@@ -1316,14 +1315,13 @@ void Esp01s_ResetStats(void)
 
 /* ---------------- 便捷指令 ------------------------------------------------- */
 
-/* 拼串结果体检：snprintf 截断或失败一律拒绝，绝不把半条命令发出去 */
 /**
-  * @brief  把内部拼接缓冲（有效长度 n）作为命令发出，并做截断检查。
-  *  
-  * @param  n  拼接结果的有效长度，负值表示拼装失败
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  把拼接缓冲里长度为 n 的命令发出，并做截断检查。
+ *
+ * @param[in]  n  snprintf 的返回值，<= 0 视为拼装失败
+ * @return 1 = 已发出；0 = 被拒绝（拼装失败、超限或在途）
+ * @note   snprintf 截断或失败一律拒绝，绝不把半条命令发出去。
+ */
 static uint8_t Esp01s_BeginBuilt(int n)
 {
     if ((n <= 0) || ((uint32_t)n >= (uint32_t)sizeof(s_build)))
@@ -1335,73 +1333,69 @@ static uint8_t Esp01s_BeginBuilt(int n)
 }
 
 /**
-  * @brief  发送 AT，探测模块是否在线并正常应答。
-  *  
-  * @param  无
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  发送 AT，探测模块是否在线。
+ *
+ * @return 1 = 已发出；0 = 被拒绝（在途、需复位、隔离窗口内或发送失败）
+ * @note   应答 OK 表示模块可通信；超时无应答时上层应拉低 EN 复位重来。
+ */
 uint8_t Esp01s_Cmd_Probe(void)
 {
     return Esp01s_Begin("AT");
 }
 
 /**
-  * @brief  发送 ATE0，关闭命令回显。
-  *  
-  * @param  无
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  发送 ATE0，关闭模块的命令回显。
+ *
+ * @return 1 = 已发出；0 = 被拒绝（在途、需复位、隔离窗口内或发送失败）
+ * @note   关掉回显后每条命令不再先回一行原文，行解析更干净。
+ */
 uint8_t Esp01s_Cmd_EchoOff(void)
 {
     return Esp01s_Begin("ATE0");
 }
 
 /**
-  * @brief  发送 AT+GMR，读取模块固件版本。
-  *  
-  * @param  无
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  发送 AT+GMR，读取固件版本信息。
+ *
+ * @return 1 = 已发出；0 = 被拒绝（在途、需复位、隔离窗口内或发送失败）
+ * @note   版本行作为 URC 上报，用于日志留档；不解析具体字段。
+ */
 uint8_t Esp01s_Cmd_Gmr(void)
 {
     return Esp01s_Begin("AT+GMR");
 }
 
 /**
-  * @brief  发送 AT+SYSSTORE=0，避免配置反复写 Flash。
-  *  
-  * @param  无
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  发送 AT+SYSSTORE=0，关闭参数自动落 Flash。
+ *
+ * @return 1 = 已发出；0 = 被拒绝（在途、需复位、隔离窗口内或发送失败）
+ * @note   每次配网都写 flash 会磨损，调试期一律不落盘。
+ */
 uint8_t Esp01s_Cmd_SysStoreOff(void)
 {
     return Esp01s_Begin("AT+SYSSTORE=0");
 }
 
 /**
-  * @brief  发送 AT+CWMODE=1，把模块设为 Station 模式。
-  *  
-  * @param  无
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  发送 AT+CWMODE=1，设为 Station 模式。
+ *
+ * @return 1 = 已发出；0 = 被拒绝（在途、需复位、隔离窗口内或发送失败）
+ * @note   必须在 CWJAP 之前执行；切模式会短暂断开已有连接。
+ */
 uint8_t Esp01s_Cmd_CwModeStation(void)
 {
     return Esp01s_Begin("AT+CWMODE=1");
 }
 
 /**
-  * @brief  发送 AT+CWJAP，连接指定热点。
-  *  
-  * @param  ssid  热点名称，不得含引号与转义字符
-  * @param  password  热点密码，不得含引号与转义字符
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝（参数非法或事务在途）
-  */
+ * @brief  连接指定 WiFi（AT+CWJAP="ssid","password"）。
+ *
+ * @param[in]  ssid      热点名，非空，不得含 CR/LF/反斜杠/双引号，长度 < ESP01S_CMD_MAX
+ * @param[in]  password  密码，WPA2 为 8..63 个字符；开放网络传空串
+ * @return 1 = 已发出；0 = 被拒绝（参数非法、在途、需复位或拼装失败）
+ * @note   成功要先来 WIFI CONNECTED / GOT IP（URC），随后 OK 结束事务；
+ *         失败看 +CWJAP:<错误码> 与 FAIL。整个过程可达十几秒，调用方超时要放宽。
+ */
 uint8_t Esp01s_Cmd_CwJap(const char *ssid, const char *password)
 {
     int n;
@@ -1422,38 +1416,36 @@ uint8_t Esp01s_Cmd_CwJap(const char *ssid, const char *password)
 }
 
 /**
-  * @brief  发送 AT+CIPSTA?，查询模块当前 IP。
-  *  
-  * @param  无
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  发送 AT+CIPSTA?，查询已获分配的 IP。
+ *
+ * @return 1 = 已发出；0 = 被拒绝（在途、需复位、隔离窗口内或发送失败）
+ * @note   结果行作为 URC 上报，配网成功后用它打印 IP。
+ */
 uint8_t Esp01s_Cmd_CipStaQuery(void)
 {
     return Esp01s_Begin("AT+CIPSTA?");
 }
 
 /**
-  * @brief  发送 AT+CWJAP?，查询当前热点连接信息。
-  *  
-  * @param  无
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  发送 AT+CWJAP?，查询当前连接的 AP。
+ *
+ * @return 1 = 已发出；0 = 被拒绝（在途、需复位、隔离窗口内或发送失败）
+ * @note   已连接时返回 +CWJAP: 行，未连接返回 No AP。
+ */
 uint8_t Esp01s_Cmd_CwJapQuery(void)
 {
     return Esp01s_Begin("AT+CWJAP?");
 }
 
 /**
-  * @brief  发送 AT+MQTTUSERCFG，写入客户端 ID 与账号。
-  *  
-  * @param  client_id  客户端 ID，不得为空或含非法字符
-  * @param  user  用户名，可为空串表示匿名
-  * @param  password  密码，可为空串；不写入日志
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  配置 MQTT 客户端参数（AT+MQTTUSERCFG=0,1,...）。
+ *
+ * @param[in]  client_id  ClientID，非空，不得含 CR/LF/反斜杠/双引号
+ * @param[in]  user       用户名，可为 NULL 或空串
+ * @param[in]  password   密码，可为 NULL 或空串
+ * @return 1 = 已发出；0 = 被拒绝（参数非法、在途或拼装失败）
+ * @note   须在 MQTTCONN 之前下发；参数超长时拼装失败直接拒绝，不发半条命令。
+ */
 uint8_t Esp01s_Cmd_MqttUserCfg(const char *client_id, const char *user, const char *password)
 {
     int n;
@@ -1478,12 +1470,11 @@ uint8_t Esp01s_Cmd_MqttUserCfg(const char *client_id, const char *user, const ch
 }
 
 /**
-  * @brief  发送 AT+MQTTCONNCFG，设置保活时间并关闭模块自动重连。
-  *  
-  * @param  无
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  发送 AT+MQTTCONNCFG=0,...，配置保活与清除会话参数。
+ *
+ * @return 1 = 已发出；0 = 被拒绝（在途、需复位、隔离窗口内或发送失败）
+ * @note   须在 MQTTCONN 之前下发；参数按工程约定写死。
+ */
 uint8_t Esp01s_Cmd_MqttConnCfg(void)
 {
     /* keepalive=60s，模块自动重连=0（重连由本工程状态机负责，避免两套重连打架） */
@@ -1491,13 +1482,13 @@ uint8_t Esp01s_Cmd_MqttConnCfg(void)
 }
 
 /**
-  * @brief  发送 AT+MQTTCONN，连接指定 Broker。
-  *  
-  * @param  host  Broker 主机名或地址
-  * @param  port  Broker 端口，通常 1883
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  连接 MQTT 服务器（AT+MQTTCONN=0,"host",port,1）。
+ *
+ * @param[in]  host  服务器域名或点分 IP，非空，不得含 CR/LF/反斜杠/双引号
+ * @param[in]  port  端口，取值 1..65535
+ * @return 1 = 已发出；0 = 被拒绝（参数非法、在途、需复位或拼装失败）
+ * @note   成功标志是 +MQTTCONNECTED:（URC）加 OK；域名解析失败返回 ERROR。
+ */
 uint8_t Esp01s_Cmd_MqttConn(const char *host, uint16_t port)
 {
     int n;
@@ -1518,12 +1509,12 @@ uint8_t Esp01s_Cmd_MqttConn(const char *host, uint16_t port)
 }
 
 /**
-  * @brief  发送 AT+MQTTSUB，订阅指定主题（QoS 1）。
-  *  
-  * @param  topic  订阅主题，长度不得超过上限
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  订阅一个主题（AT+MQTTSUB=0,"topic",1）。
+ *
+ * @param[in]  topic  主题名，非空，不得含 CR/LF/反斜杠/双引号，长度 < ESP01S_TOPIC_MAX
+ * @return 1 = 已发出；0 = 被拒绝（参数非法、在途或拼装失败）
+ * @note   订阅成功后消息走 +MQTTSUBRECV，由 Esp01s_Feed 按长度整块交给 sink。
+ */
 uint8_t Esp01s_Cmd_MqttSub(const char *topic)
 {
     int n;
@@ -1544,36 +1535,34 @@ uint8_t Esp01s_Cmd_MqttSub(const char *topic)
 }
 
 /**
-  * @brief  发送 AT+MQTTCONN?，查询 MQTT 连接状态。
-  *  
-  * @param  无
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  发送 AT+MQTTCONN?，查询 MQTT 连接状态。
+ *
+ * @return 1 = 已发出；0 = 被拒绝（在途、需复位、隔离窗口内或发送失败）
+ * @note   返回 +MQTTCONN: 行，未连接时无该行。
+ */
 uint8_t Esp01s_Cmd_MqttConnQuery(void)
 {
     return Esp01s_Begin("AT+MQTTCONN?");
 }
 
 /**
-  * @brief  发送 AT+MQTTCLEAN，清理 MQTT 会话与配置。
-  *  
-  * @param  无
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  发送 AT+MQTTCLEAN=0，清除 MQTT 会话。
+ *
+ * @return 1 = 已发出；0 = 被拒绝（在途、需复位、隔离窗口内或发送失败）
+ * @note   重连前清会话可避免旧 QoS1 消息堆积。
+ */
 uint8_t Esp01s_Cmd_MqttClean(void)
 {
     return Esp01s_Begin("AT+MQTTCLEAN=0");
 }
 
 /**
-  * @brief  原样发送一条自定义 AT 命令，供扩展与排查使用。
-  *  
-  * @param  cmd  完整命令文本，不含结尾回车换行
-  *   
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  原样下发一条自定义 AT 命令。
+ *
+ * @param[in]  cmd  完整命令文本（不含 CRLF），长度 < ESP01S_CMD_MAX-2
+ * @return 1 = 已发出；0 = 被拒绝（参数非法、在途或发送失败）
+ * @note   不做任何字符体检，调用方自己保证不含 CR/LF；只用于调试与一次性指令。
+ */
 uint8_t Esp01s_Cmd_Raw(const char *cmd)
 {
     return Esp01s_Begin(cmd);
@@ -1583,52 +1572,47 @@ uint8_t Esp01s_Cmd_Raw(const char *cmd)
 /* ---------------- TCP socket（T029：HTTP 下载用）------------------------- */
 
 /**
-  * @brief  注册 TCP 数据接收 sink；传 0 表示丢弃。
-  *
-  * @param  fn  接收回调，数据只在下一次 Feed 之前有效
-  *
-  * @retval 无
-  */
+ * @brief  注册 TCP 数据接收 sink。
+ *
+ * @param[in]  fn  接收回调，数据指针只在下一次 Feed 之前有效；传 0 表示丢弃
+ * @note   未注册时 +IPD 数据计入 ipd_dropped。
+ */
 void Esp01s_SetRxSink(Esp01s_RxSink_t fn)
 {
     s_rx_sink = fn;
 }
 
 /**
-  * @brief  查询 TCP 工作模式（0=普通，1=透传）。
-  *
-  * @param  无
-  *
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  发送 AT+CIPMODE?，查询 TCP 工作模式（0 普通 / 1 透传）。
+ *
+ * @return 1 = 已发出；0 = 被拒绝（在途、需复位、隔离窗口内或发送失败）
+ * @note   模式值需从 +CIPMODE: 应答行解析，本函数只负责下发。
+ */
 uint8_t Esp01s_Cmd_CipModeQuery(void)
 {
     return Esp01s_Begin("AT+CIPMODE?");
 }
 
 /**
-  * @brief  把 TCP 链路设回普通模式（透传模式下没有 +IPD 头，无法解析 HTTP）。
-  *
-  * @param  无
-  *
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  发送 AT+CIPMODE=0，把 TCP 链路设回普通模式。
+ *
+ * @return 1 = 已发出；0 = 被拒绝（在途、需复位、隔离窗口内或发送失败）
+ * @note   透传模式下无法按 +IPD 分帧，本工程只用普通模式。
+ */
 uint8_t Esp01s_Cmd_CipModeNormal(void)
 {
     return Esp01s_Begin("AT+CIPMODE=0");
 }
 
 /**
-  * @brief  建立一条 TCP 链路（AT+CIPSTART=<link>,"TCP","host",port）。
-  *
-  * @param  link  链路号（0..4），本工程固定用 0
-  * @param  host  域名或点分 IP（不能含 CR/LF/引号）
-  * @param  port  端口
-  *
-  * @retval 1 = 已发出；0 = 被拒绝（参数非法/在途/需复位）
-  * @note   成功判定：先来 "CONNECT"（URC），随后 "OK" 结束事务；
-  *         失败常见 "DNS Fail"、"ERROR"、"+CWJAP:..."。
-  */
+ * @brief  建立一条 TCP 链路（AT+CIPSTART=<link>,"TCP","host",port）。
+ *
+ * @param[in]  link  链路号，取值 0..4，本工程固定 0
+ * @param[in]  host  域名或点分 IP，非空，不得含 CR/LF/反斜杠/双引号
+ * @param[in]  port  端口，取值 1..65535
+ * @return 1 = 已发出；0 = 被拒绝（参数非法、在途、需复位或拼装失败）
+ * @note   成功要先来 CONNECT（URC），随后 OK 结束事务；失败常见 DNS Fail、ERROR。
+ */
 uint8_t Esp01s_Cmd_CipStart(uint8_t link, const char *host, uint16_t port)
 {
     int n;
@@ -1656,12 +1640,11 @@ uint8_t Esp01s_Cmd_CipStart(uint8_t link, const char *host, uint16_t port)
 }
 
 /**
-  * @brief  关闭 TCP 链路（AT+CIPCLOSE=<link>）。
-  *
-  * @param  link  链路号
-  *
-  * @retval 1 = 已发出；0 = 被拒绝
-  */
+ * @brief  关闭指定 TCP 链路（AT+CIPCLOSE=<link>）。
+ *
+ * @param[in]  link  链路号，取值 0..4
+ * @return 1 = 已发出；0 = 被拒绝（拼装失败或在途）
+ */
 uint8_t Esp01s_Cmd_CipClose(uint8_t link)
 {
     int n;
@@ -1677,15 +1660,14 @@ uint8_t Esp01s_Cmd_CipClose(uint8_t link)
 }
 
 /**
-  * @brief  经链路发一段原始字节（AT+CIPSEND=<len> 三段式）。
-  *
-  * @param  data  待发数据（可为二进制，可含 CR/LF/"OK"）
-  * @param  len   长度（1..ESP01S_CIPSEND_MAX）
-  *
-  * @retval 1 = 已发出命令；0 = 被拒绝
-  * @note   完成事件是 ESP01S_EVT_SEND_OK；SEND FAIL 走 ESP01S_EVT_FAIL。
-  *         第 3 步中途失败时模块仍在等数据，与 MQTTPUBRAW 一样只能等人工复位。
-  */
+ * @brief  经链路发送一段原始字节（AT+CIPSEND=<len> 三段式）。
+ *
+ * @param[in]  data  待发数据，可为二进制，允许含 CR/LF 与 "OK"
+ * @param[in]  len   长度，单位字节，范围 1..ESP01S_CIPSEND_MAX
+ * @return 1 = 命令已发出；0 = 被拒绝（参数非法、在途、窗口内或发送失败）
+ * @note   完成事件是 ESP01S_EVT_SEND_OK，SEND FAIL 走 ESP01S_EVT_FAIL；
+ *         第三步中途失败时模块仍在等数据，只能等复位。
+ */
 uint8_t Esp01s_BeginCipSend(const uint8_t *data, uint16_t len)
 {
     int n;

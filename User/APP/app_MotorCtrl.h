@@ -192,7 +192,7 @@ BaseType_t App_MotorCtrl_Create(void);
 
 /**
   * @brief  取电机两路的一致快照。
-  * @param  out  输出；NULL 时为空操作
+  * @param[out] out  输出；NULL 时为空操作
   * @retval 1 = 至少发布过一拍；0 = 尚未发布（映射为“无数据”）
   */
 uint8_t App_MotorCtrl_GetSnapshot(App_MotorCtrl_Snapshot_t *out);

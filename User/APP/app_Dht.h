@@ -41,22 +41,34 @@ typedef struct
     uint32_t age_ms;    /* 距最近一次成功读取的毫秒数 */
 } App_Dht_Sample_t;
 
+/**
+ * @brief 初始化 DHT11 驱动与时基，并注册非阻塞等待回调。
+ *
+ * @note 必须在调度器启动前调用；DWT 与电机任务共用，重复初始化无害。
+ */
 void          App_Dht_Init(void);
+
+/**
+ * @brief 创建 DHT11 周期采集任务。
+ *
+ * @return pdPASS 创建成功；其它值失败（交由 APP 的任务创建错误处理）
+ */
 BaseType_t    App_Dht_Create(void);
 
 /**
-  * @brief  读最近一次成功采集的快照
-  * @param  out 输出快照，不可为 NULL
-  * @retval 1 = 有有效数据；0 = 从未成功
-  */
+ * @brief 读最近一次成功采集的快照。
+ *
+ * @param[out]  out  输出快照，不可为 NULL；age_ms 按当前 tick 现算
+ * @return 1 有有效数据；0 从未采集成功或参数非法
+ */
 uint8_t       App_Dht_GetLatest(App_Dht_Sample_t *out);
 
 /* 调试器可观察量 */
-extern TaskHandle_t       g_app_dht_task;
-extern volatile int32_t   g_app_dht_create_ret;
-extern volatile uint32_t  g_app_dht_ok_count;
-extern volatile uint32_t  g_app_dht_err_count;
-extern volatile uint8_t   g_app_dht_last_status;
-extern volatile uint16_t  g_app_dht_stack_min;
+extern TaskHandle_t       g_app_dht_task;          /**< 采集任务句柄，NULL = 未创建 */
+extern volatile int32_t   g_app_dht_create_ret;    /**< xTaskCreate 返回值，pdPASS(1) = 成功 */
+extern volatile uint32_t  g_app_dht_ok_count;      /**< 采集成功累计次数 */
+extern volatile uint32_t  g_app_dht_err_count;     /**< 采集失败累计次数（含校验错、超时） */
+extern volatile uint8_t   g_app_dht_last_status;   /**< 最近一次 DHT11 状态码（DHT11_Status_t 取值） */
+extern volatile uint16_t  g_app_dht_stack_min;     /**< 任务栈高水位（字节），越小越紧张 */
 
 #endif /* __APP_DHT_H */

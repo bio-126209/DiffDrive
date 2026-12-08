@@ -91,7 +91,7 @@ extern Usart3_Stats_t g_usart3_stats;
 
 /**
   * @brief  初始化 USART3 + DMA1_Stream1 + NVIC（收发双向）
-  * @param  baudrate 波特率，0 表示用 USART3_BAUDRATE
+  * @param[in] baudrate 波特率，0 表示用 USART3_BAUDRATE
   * @note   依赖 NVIC 分组为 NVIC_PriorityGroup_4（main.c 已设置）；
   *         必须在任务创建之前调用（中断随时可能到来，FIFO 与统计已就绪）。
   *         初始化顺序：先关中断/停 DMA -> 清 FIFO 与游标 -> 配 GPIO/USART/DMA
@@ -107,8 +107,8 @@ uint8_t Usart3_IsReady(void);
 
 /**
   * @brief  从接收 FIFO 取数据（任务上下文）
-  * @param  dst 目标缓冲
-  * @param  cap 目标容量
+  * @param[out] dst 目标缓冲
+  * @param[in] cap 目标容量
   * @retval 实际取到的字节数，0 ~ min(cap, USART3_READ_MAX)
   * @note   内部用 PRIMASK 短临界区保护，可与中断写入并发安全调用。
   */
@@ -116,8 +116,8 @@ uint16_t Usart3_Read(uint8_t *dst, uint16_t cap);
 
 /**
   * @brief  非阻塞发送：把数据整体拷进发送环缓冲，返回前立即打开 TXEIE 由中断发出
-  * @param  src 数据源
-  * @param  len 期望发送的字节数
+  * @param[in] src 数据源
+  * @param[in] len 期望发送的字节数
   * @retval 实际接受的字节数（0 ~ len）；< len 即空间不足，调用方须按短写处理
   * @note   本函数不等待发送完成、不阻塞、不关全局中断（只有一次 PRIMASK 短临界区）。
   *         "同一时刻只允许一条命令在途"是 ESP 事务层（ESP01S）的约定，不在驱动里做。

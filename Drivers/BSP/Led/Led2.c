@@ -33,9 +33,8 @@
 /**
   * @brief  按“点亮逻辑”写 LED2 引脚，内部处理有效电平极性。
   *  
-  * @param  high_level  1 = 点亮，0 = 熄灭
+  * @param[in] high_level  1 = 点亮，0 = 熄灭
   *   
-  * @retval 无
   */
 static void Led2_WriteLevel(uint8_t high_level)
 {
@@ -52,7 +51,6 @@ static void Led2_WriteLevel(uint8_t high_level)
 /**
   * @brief  读取 LED2 引脚当前输出电平。
   *  
-  * @param  无
   *   
   * @retval 1 = 引脚为高电平；0 = 低电平。
   */
@@ -66,9 +64,7 @@ static uint8_t Led2_ReadLevel(void)
 /**
   * @brief  把 LED2 引脚配置成推挽输出，并默认熄灭。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void Led2_Init(void)
 {
@@ -92,9 +88,7 @@ void Led2_Init(void)
 /**
   * @brief  点亮 LED2。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void Led2_On(void)
 {
@@ -104,9 +98,7 @@ void Led2_On(void)
 /**
   * @brief  熄灭 LED2。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void Led2_Off(void)
 {
@@ -116,9 +108,7 @@ void Led2_Off(void)
 /**
   * @brief  翻转 LED2 的当前状态。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void Led2_Toggle(void)
 {
@@ -130,7 +120,6 @@ void Led2_Toggle(void)
 /**
   * @brief  按有效电平判据查询 LED2 是否处于点亮状态。
   *  
-  * @param  无
   *   
   * @retval 1 = 点亮；0 = 熄灭。
   */

@@ -70,7 +70,6 @@ static Uart5_Stats_t  s_uart5_stats;  /* 接收统计与错误计数：中断累
 /**
   * @brief  进入临界区：保存 PRIMASK 后关中断。
   *  
-  * @param  无
   *   
   * @retval 进入前的 PRIMASK，供退出时恢复
   */
@@ -86,9 +85,8 @@ static uint32_t Uart5_EnterCritical(void)
 /**
   * @brief  退出临界区并恢复进入前的中断状态。
   *  
-  * @param  primask  Uart5_EnterCritical 的返回值
+  * @param[in] primask  Uart5_EnterCritical 的返回值
   *   
-  * @retval 无
   */
 static void Uart5_ExitCritical(uint32_t primask)
 {
@@ -99,9 +97,7 @@ static void Uart5_ExitCritical(uint32_t primask)
 /**
   * @brief  清零全部统计计数。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 static void Uart5_ClearStats(void)
 {
@@ -124,9 +120,8 @@ static void Uart5_ClearStats(void)
 /**
   * @brief  配置 UART5（PC12/PD2）为接收中断方式并建立软件 FIFO。
   *  
-  * @param  baudrate  波特率，传 0 使用默认值
+  * @param[in] baudrate  波特率，传 0 使用默认值
   *   
-  * @retval 无
   */
 void Uart5_Init(uint32_t baudrate)
 {
@@ -198,8 +193,8 @@ void Uart5_Init(uint32_t baudrate)
 /**
   * @brief  从软件 FIFO 取出接收数据。
   *  
-  * @param  dst  接收缓冲区
-  * @param  cap  缓冲区容量
+  * @param[in,out] dst  接收缓冲区
+  * @param[in] cap  缓冲区容量
   *   
   * @retval 实际读出的字节数
   */
@@ -237,9 +232,8 @@ uint16_t Uart5_Read(uint8_t *dst, uint16_t cap)
 /**
   * @brief  读取接收统计与 FIFO 占用量。
   *  
-  * @param  stats  输出结构，回填统计副本
+  * @param[out] stats  输出结构，回填统计副本
   *   
-  * @retval 无
   */
 void Uart5_GetStats(Uart5_Stats_t *stats)
 {
@@ -261,9 +255,7 @@ void Uart5_GetStats(Uart5_Stats_t *stats)
 /**
   * @brief  UART5 中断服务：收字节入 FIFO，处理溢出与错误标志。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void Uart5_IrqHandler(void)
 {

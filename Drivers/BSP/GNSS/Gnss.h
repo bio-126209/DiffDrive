@@ -110,19 +110,72 @@ typedef struct
     uint32_t pending;           /* 当前未收完的半帧长度 */
 } Gnss_Stats_t;
 
+/**
+ * @brief 初始化解析器：清状态、清统计并恢复默认过期阈值。
+ *
+ * @note 上电后调用一次；会把过期阈值重置为 GNSS_STALE_MS_DEFAULT。
+ */
 void     Gnss_Init(void);
+
+/**
+ * @brief 清空解析状态与快照字段，保留统计与过期阈值。
+ *
+ * @note 不关中断，调用方需保证此时没有 Gnss_Feed 在并发执行。
+ */
 void     Gnss_Reset(void);
+
+/**
+ * @brief 喂入一段字节流，内部完成找帧、校验与解析。
+ *
+ * @param[in] data   字节流起始地址，允许任意切分边界
+ * @param[in] len    字节数，0 表示空调用
+ * @param[in] now_ms 调用方时基（ms），用于新鲜度判定与时间戳
+ * @note 缓冲存满 GNSS_SENTENCE_MAX-1 字节后再收字节即整帧丢弃并重新找 '$'；
+ *       不可重入，需单一写者。
+ */
 void     Gnss_Feed(const uint8_t *data, uint16_t len, uint32_t now_ms);
+
+/**
+ * @brief 取一份一致的解析快照，并计算新鲜度与有效性。
+ *
+ * @param[out] out    快照输出，函数内先整体清零再逐字段填充
+ * @param[in]  now_ms 调用方时基（ms），用于计算各 *_age_ms
+ * @return 1 快照一致且已填好；0 out 为空或连续 4 次重试仍撞上写入
+ * @note 无锁读：用 s_seq 奇偶校验重试；从未收到数据时 age 为 0xFFFFFFFF。
+ */
 uint8_t  Gnss_GetSnapshot(Gnss_Snapshot_t *out, uint32_t now_ms);
+
+/**
+ * @brief 读取解析统计计数器副本。
+ *
+ * @param[out] out 统计输出，out 为空时直接返回
+ * @note 结构体整体赋值非原子，可能取到写入过程中的瞬时值。
+ */
 void     Gnss_GetStats(Gnss_Stats_t *out);
+
+/**
+ * @brief 设置定位与链路的过期阈值。
+ *
+ * @param[in] stale_ms 过期阈值（ms），传 0 时恢复 GNSS_STALE_MS_DEFAULT
+ * @note 同一阈值同时用于 rx_age_ms 与 position_age_ms 的判定。
+ */
 void     Gnss_SetStaleMs(uint32_t stale_ms);
+
+/**
+ * @brief 读取当前过期阈值。
+ *
+ * @return 过期阈值（ms），默认 GNSS_STALE_MS_DEFAULT
+ */
 uint32_t Gnss_GetStaleMs(void);
 
 /**
-  * @brief  解析器自测入口，默认不自动运行。
-  * @param  fail_mask 失败用例位图，用例编号见 Gnss.c 中的注释
-  * @retval 1=全部用例通过
-  */
+ * @brief 运行解析器自测用例集，默认不自动运行。
+ *
+ * @param[out] fail_mask 失败用例位图，bit n 对应用例 n，允许传 NULL
+ * @return 1 全部用例通过；0 存在失败用例
+ * @note 用例编号与覆盖范围见 Gnss.c 中 Gnss_SelfTest 的注释；
+ *       运行会改写全局解析状态，勿与 Gnss_Feed 并发调用。
+ */
 uint8_t  Gnss_SelfTest(uint32_t *fail_mask);
 
 #endif /* __GNSS_H */

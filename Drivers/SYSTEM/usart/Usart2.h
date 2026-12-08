@@ -70,7 +70,7 @@ extern Usart2_Stats_t g_usart2_stats;
 
 /**
   * @brief  初始化 USART2：PA2/PA3、115200 8N1、无流控、RXNE 中断、TX DMA。
-  * @param  baud  波特率，0 表示用默认 115200
+  * @param[in] baud  波特率，0 表示用默认 115200
   * @retval 无
   * @note   必须在 Dwt_Init() 之后调用（中断里要读 CYCCNT 打时间戳）。
   *         可重复调用：每次都回到停止态并清空 FIFO。
@@ -85,8 +85,8 @@ uint8_t  Usart2_IsReady(void);
 
 /**
   * @brief  非阻塞发送：把整帧交给 DMA，立刻返回。
-  * @param  buf  帧首地址（调用返回后即可复用，内部已拷贝）
-  * @param  len  帧长（1..USART2_TX_SLOT_BYTES）
+  * @param[in] buf  帧首地址（调用返回后即可复用，内部已拷贝）
+  * @param[in] len  帧长（1..USART2_TX_SLOT_BYTES）
   * @retval 1 = 已入队；0 = 未就绪 / 参数非法 / 没有空槽
   * @note   默认按低优先级（反馈）投递；ACK 用 Usart2_SendAsyncEx()。
   */
@@ -94,17 +94,17 @@ uint8_t  Usart2_SendAsync(const uint8_t *buf, uint16_t len);
 
 /**
   * @brief  带优先级的非阻塞发送。
-  * @param  buf   帧首地址
-  * @param  len   帧长
-  * @param  prio  USART2_TX_PRIO_HIGH（ACK）/ USART2_TX_PRIO_LOW（反馈）
+  * @param[in] buf   帧首地址
+  * @param[in] len   帧长
+  * @param[in] prio  USART2_TX_PRIO_HIGH（ACK）/ USART2_TX_PRIO_LOW（反馈）
   * @retval 1 = 已入队；0 = 拒绝（原因见 g_usart2_stats）
   */
 uint8_t  Usart2_SendAsyncEx(const uint8_t *buf, uint16_t len, uint8_t prio);
 
 /**
   * @brief  从 FIFO 取一个字节及其到达时刻。
-  * @param  b           输出：字节；NULL 时只查询不出队
-  * @param  arrive_cyc  输出：该字节到达瞬间的 DWT->CYCCNT；可为 NULL
+  * @param[out] b           输出：字节；NULL 时只查询不出队
+  * @param[out] arrive_cyc  输出：该字节到达瞬间的 DWT->CYCCNT；可为 NULL
   * @retval 1 = 取到；0 = FIFO 空或未就绪
   * @note   只允许在任务上下文调用（内部用 PRIMASK 临界区）。
   */
@@ -112,7 +112,7 @@ uint16_t Usart2_ReadByte(uint8_t *b, uint32_t *arrive_cyc);
 
 /**
   * @brief  读统计副本（临界区内整块拷贝）。
-  * @param  stats  输出；NULL 时为空操作
+  * @param[out] stats  输出；NULL 时为空操作
   * @retval 无
   */
 void     Usart2_GetStats(Usart2_Stats_t *stats);

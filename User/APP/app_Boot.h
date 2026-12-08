@@ -29,7 +29,6 @@
 
 /**
   * @brief  读取 Boot 留下的元数据，缓存到模块内（只读，不改 Flash）
-  * @retval 无
   * @note   必须由 App_Init() 在调度器启动前调用；不打印日志（此时日志层可能未就绪）
   */
 void App_Boot_Init(void);
@@ -48,7 +47,6 @@ uint32_t App_Boot_ImageLen(void);
 
 /**
   * @brief  上报“本次启动健康”（预留接口，受 APP_BOOT_HEALTH_ENABLE 控制）
-  * @retval 无
   * @note   约定调用点：遥测首帧上报成功之后（证明网络、传感器、调度器都活着），
   *         而不是 App_Init() 里——那时还没证明运行稳定。本轮宏为 0，调用即为空操作。
   */

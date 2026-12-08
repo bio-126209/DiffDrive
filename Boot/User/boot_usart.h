@@ -20,15 +20,49 @@
 #define BOOT_USART_BAUDRATE   115200U
 
 /**
-  * @brief  以指定波特率初始化 USART1（8N1、无流控、阻塞收发）
-  * @param  baudrate 波特率，Boot 传 BOOT_USART_BAUDRATE
-  */
+ * @brief  以指定波特率初始化 USART1（8N1、无流控、阻塞收发）。
+ *
+ * @param[in]  baudrate  波特率，Boot 固定传 BOOT_USART_BAUDRATE（115200）。
+ */
 void    Boot_Usart_Init(uint32_t baudrate);
-void    Boot_Usart_Deinit(void);        /* 关中断、关外设、清 pending，跳转前调用 */
+
+/**
+ * @brief  关 USART1 中断与外设、清 NVIC pending，跳转 APP 前调用。
+ */
+void    Boot_Usart_Deinit(void);
+
+/**
+ * @brief  阻塞发送一个字节。
+ *
+ * @param[in]  byte  待发送字节。
+ */
 void    Boot_Usart_PutByte(uint8_t byte);
+
+/**
+ * @brief  发送以 '\0' 结尾的字符串。
+ *
+ * @param[in]  str  待发送字符串；NULL 直接返回。
+ */
 void    Boot_Usart_Puts(const char *str);
-void    Boot_Usart_Flush(void);         /* 等最后一位移出（TC = 1） */
-uint8_t Boot_Usart_RxReady(void);       /* 1 = 有字节可读（P1 只用于将来 P2 复用） */
+
+/**
+ * @brief  等待发送移位寄存器空（TC = 1），保证最后一位已移出。
+ */
+void    Boot_Usart_Flush(void);
+
+/**
+ * @brief  查询接收寄存器是否有数据。
+ *
+ * @return 1 有字节可读；0 无数据（P1 仅预留给 P2 复用）。
+ */
+uint8_t Boot_Usart_RxReady(void);
+
+/**
+ * @brief  读取一个字节。
+ *
+ * @param[out]  byte  输出缓冲；NULL 时只把数据取走丢弃。
+ * @return 1 读到；0 当前无数据。
+ */
 uint8_t Boot_Usart_ReadByte(uint8_t *byte);
 
 #endif /* __BOOT_USART_H */

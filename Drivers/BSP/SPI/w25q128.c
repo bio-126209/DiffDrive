@@ -72,8 +72,6 @@ static uint8_t s_w25q_present = 0U;
 
 /**
   * @brief  片选拉低，开始一次指令交互。
-  * @param  无
-  * @retval 无
   */
 static void W25Q_CsLow(void)
 {
@@ -82,8 +80,6 @@ static void W25Q_CsLow(void)
 
 /**
   * @brief  片选拉高，结束一次指令交互（芯片在上升沿执行擦写）。
-  * @param  无
-  * @retval 无
   */
 static void W25Q_CsHigh(void)
 {
@@ -92,7 +88,7 @@ static void W25Q_CsHigh(void)
 
 /**
   * @brief  收发一个字节（全双工，发送即接收）。
-  * @param  tx 要发送的字节；读操作时通常填 0xFF
+  * @param[in] tx 要发送的字节；读操作时通常填 0xFF
   * @retval 同时收到的字节；超时返回 0xFF（调用方靠后续校验发现异常）
   */
 static uint8_t W25Q_Transfer(uint8_t tx)
@@ -122,8 +118,7 @@ static uint8_t W25Q_Transfer(uint8_t tx)
 
 /**
   * @brief  发送 24 位地址，高字节在前（NOR 的统一地址格式）。
-  * @param  addr 目标地址
-  * @retval 无
+  * @param[in] addr 目标地址
   */
 static void W25Q_SendAddr(uint32_t addr)
 {
@@ -134,7 +129,7 @@ static void W25Q_SendAddr(uint32_t addr)
 
 /**
   * @brief  读状态寄存器 1 的 BUSY 位，等芯片内部擦写结束。
-  * @param  timeout 循环上限
+  * @param[in] timeout 循环上限
   * @retval W25Q_OK = 已空闲；W25Q_ERR_TIMEOUT = 超过上限仍在忙
   */
 static W25Q_Status_t W25Q_WaitReady(uint32_t timeout)
@@ -161,8 +156,6 @@ static W25Q_Status_t W25Q_WaitReady(uint32_t timeout)
 
 /**
   * @brief  发送写使能（0x06），每次擦/写之前都必须调用。
-  * @param  无
-  * @retval 无
   */
 static void W25Q_WriteEnable(void)
 {
@@ -173,8 +166,8 @@ static void W25Q_WriteEnable(void)
 
 /**
   * @brief  地址合法性检查：落在 16 MB 范围内且长度不越界。
-  * @param  addr 起始地址
-  * @param  len  字节数
+  * @param[in] addr 起始地址
+  * @param[in] len  字节数
   * @retval 1 = 合法；0 = 越界
   */
 static uint8_t W25Q_AddrOk(uint32_t addr, uint32_t len)
@@ -196,8 +189,6 @@ static uint8_t W25Q_AddrOk(uint32_t addr, uint32_t len)
 
 /**
   * @brief  初始化 SPI1、片选与 PB3/PB4/PB5，并读 ID 判断芯片是否在位。
-  * @param  无
-  * @retval 无
   * @note   会把 SWJ_CFG 设成 010：关闭 JTAG-DP、保留 SW-DP，从而释放 PB3(JTDO)/PB4(NJTRST)。
   *         之后再想用 JTAG 调试必须重新打开，本工程固定用 SWD。
   */
@@ -258,7 +249,6 @@ void W25Q128_Init(void)
 
 /**
   * @brief  读 JEDEC ID（0x9F），判断型号与容量。
-  * @param  无
   * @retval 24 位 ID，或 0xFFFFFFFF 表示读回全 1（大概率没接芯片）
   */
 uint32_t W25Q128_ReadJedecId(void)
@@ -277,7 +267,6 @@ uint32_t W25Q128_ReadJedecId(void)
 
 /**
   * @brief  查询初始化时是否识别到 16 MB 芯片。
-  * @param  无
   * @retval 1 = 在位；0 = 不在位
   */
 uint8_t W25Q128_IsPresent(void)
@@ -287,9 +276,9 @@ uint8_t W25Q128_IsPresent(void)
 
 /**
   * @brief  连续读（0x03），无页边界限制。
-  * @param  addr 起始地址
-  * @param  buf  接收缓冲区
-  * @param  len  字节数
+  * @param[in] addr 起始地址
+  * @param[in,out] buf  接收缓冲区
+  * @param[in] len  字节数
   * @retval W25Q_OK / W25Q_ERR_PARAM
   */
 W25Q_Status_t W25Q128_Read(uint32_t addr, uint8_t *buf, uint32_t len)
@@ -315,9 +304,9 @@ W25Q_Status_t W25Q128_Read(uint32_t addr, uint8_t *buf, uint32_t len)
 
 /**
   * @brief  页内编程（0x02），最多 256 字节且不得跨页。
-  * @param  addr 起始地址
-  * @param  buf  数据
-  * @param  len  1 ~ 256
+  * @param[in] addr 起始地址
+  * @param[in] buf  数据
+  * @param[in] len  1 ~ 256
   * @retval W25Q_OK / W25Q_ERR_PARAM / W25Q_ERR_TIMEOUT / W25Q_ERR_VERIFY
   * @note   写完立刻回读比对，能抓出"忘了先擦"这类错误。
   */
@@ -370,9 +359,9 @@ W25Q_Status_t W25Q128_PageProgram(uint32_t addr, const uint8_t *buf, uint16_t le
 
 /**
   * @brief  自动分页写：按 256 字节切块调用 W25Q128_PageProgram()。
-  * @param  addr 起始地址
-  * @param  buf  数据
-  * @param  len  字节数
+  * @param[in] addr 起始地址
+  * @param[in] buf  数据
+  * @param[in] len  字节数
   * @retval W25Q_OK 或首个失败页的返回码
   */
 W25Q_Status_t W25Q128_Write(uint32_t addr, const uint8_t *buf, uint32_t len)
@@ -404,7 +393,7 @@ W25Q_Status_t W25Q128_Write(uint32_t addr, const uint8_t *buf, uint32_t len)
 
 /**
   * @brief  擦 4 KB 扇区（0x20）。
-  * @param  addr 扇区内任意地址
+  * @param[in] addr 扇区内任意地址
   * @retval W25Q_OK / W25Q_ERR_PARAM / W25Q_ERR_TIMEOUT
   */
 W25Q_Status_t W25Q128_EraseSector(uint32_t addr)
@@ -425,7 +414,7 @@ W25Q_Status_t W25Q128_EraseSector(uint32_t addr)
 
 /**
   * @brief  擦 64 KB 块（0xD8）。
-  * @param  addr 块内任意地址
+  * @param[in] addr 块内任意地址
   * @retval W25Q_OK / W25Q_ERR_PARAM / W25Q_ERR_TIMEOUT
   */
 W25Q_Status_t W25Q128_EraseBlock64K(uint32_t addr)
@@ -446,7 +435,6 @@ W25Q_Status_t W25Q128_EraseBlock64K(uint32_t addr)
 
 /**
   * @brief  整片擦除（0xC7）。
-  * @param  无
   * @retval W25Q_OK / W25Q_ERR_TIMEOUT
   * @note   耗时可达数十秒，期间不要安排实时任务。
   */
@@ -462,7 +450,7 @@ W25Q_Status_t W25Q128_EraseChip(void)
 
 /**
   * @brief  返回码转字符串，用于日志。
-  * @param  st 返回码
+  * @param[in] st 返回码
   * @retval 常量字符串
   */
 const char *W25Q128_StatusName(W25Q_Status_t st)

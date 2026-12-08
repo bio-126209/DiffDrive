@@ -94,13 +94,13 @@
  * ========================================================================== */
 
 /* 接收 FIFO：中断写、任务读。CircleBuffer 自身不带锁，互斥由本文件负责。 */
-static uint8_t        s_fifo_storage[USART2_FIFO_STORAGE];
-static CircleBuffer_t s_fifo;
+static uint8_t        s_fifo_storage[USART2_FIFO_STORAGE]; /**< 接收 FIFO 的存储区 */
+static CircleBuffer_t s_fifo; /**< 接收环形缓冲实例：中断写、任务读，互斥由本文件负责 */
 
 /* 发送帧槽：DMA 的起始地址必须固定不变，所以不让调用者传缓冲进来，
  * 而是拷进这些槽。槽必须在主 SRAM（DMA 访问不到 CCM）。 */
 static uint8_t        s_tx_data[USART2_TX_SLOT_NUM][USART2_TX_SLOT_BYTES] __attribute__((aligned(4)));
-static uint16_t       s_tx_len[USART2_TX_SLOT_NUM];
+static uint16_t       s_tx_len[USART2_TX_SLOT_NUM];     /**< 每槽有效字节数，0 表示空槽 */
 static uint8_t        s_tx_state[USART2_TX_SLOT_NUM];   /* USART2_SLOT_* */
 static uint8_t        s_tx_hi[USART2_TX_SLOT_NUM];      /* 1 = 高优先级（ACK） */
 
@@ -110,7 +110,7 @@ static uint8_t        s_tx_busy     = 0U;               /* 1 = DMA 正在发 */
 /* 统计快照（非 static，Watch 可直接展开） */
 Usart2_Stats_t g_usart2_stats;
 
-static uint8_t s_ready = 0U;
+static uint8_t s_ready = 0U; /**< Init 完成后置 1；未初始化时收发接口直接返回失败 */
 
 /* ==========================================================================
  * 私有工具
@@ -118,7 +118,6 @@ static uint8_t s_ready = 0U;
 
 /**
   * @brief  进入临界区：保存 PRIMASK 后关中断。
-  * @param  无
   * @retval 进入前的 PRIMASK，供退出时恢复
   */
 static uint32_t Usart2_EnterCritical(void)
@@ -131,8 +130,7 @@ static uint32_t Usart2_EnterCritical(void)
 
 /**
   * @brief  退出临界区并恢复进入前的中断状态。
-  * @param  primask  Usart2_EnterCritical 的返回值
-  * @retval 无
+  * @param[in] primask  Usart2_EnterCritical 的返回值
   */
 static void Usart2_ExitCritical(uint32_t primask)
 {
@@ -141,8 +139,6 @@ static void Usart2_ExitCritical(uint32_t primask)
 
 /**
   * @brief  清零全部统计计数（调用方负责临界区）。
-  * @param  无
-  * @retval 无
   */
 static void Usart2_ClearStats(void)
 {
@@ -152,8 +148,6 @@ static void Usart2_ClearStats(void)
 
 /**
   * @brief  把 4 个 TX 槽全部置空闲（调用方负责临界区）。
-  * @param  无
-  * @retval 无
   */
 static void Usart2_TxSlotsReset(void)
 {
@@ -171,8 +165,6 @@ static void Usart2_TxSlotsReset(void)
 
 /**
   * @brief  从队列里挑一帧启动 DMA（高优先级先出队）。
-  * @param  无
-  * @retval 无
   * @note   调用方必须保证互斥：任务侧持 PRIMASK 临界区，或本身就在 DMA ISR 里。
   *         DMA 正在发时不抢；一个在飞的帧不会被新帧打断（协议要求帧完整）。
   *         只分两档：先扫高优先级（ACK），没有再扫低优先级（FEEDBACK）。
@@ -238,8 +230,7 @@ static void Usart2_TxKick(void)
 
 /**
   * @brief  初始化 USART2：PA2/PA3、8N1、RXNE 中断、TX DMA1 Stream6/Ch4。
-  * @param  baud  波特率，0 表示用默认 115200
-  * @retval 无
+  * @param[in] baud  波特率，0 表示用默认 115200
   * @note   必须在 Dwt_Init() 之后调用：中断里要读 DWT->CYCCNT 打时间戳。
   */
 void Usart2_Init(uint32_t baud)
@@ -355,7 +346,6 @@ void Usart2_Init(uint32_t baud)
 
 /**
   * @brief  查询串口是否已完成初始化。
-  * @param  无
   * @retval 1 = 已就绪；0 = 未初始化
   */
 uint8_t Usart2_IsReady(void)
@@ -369,9 +359,9 @@ uint8_t Usart2_IsReady(void)
 
 /**
   * @brief  带优先级的非阻塞发送：拷进空槽后排给 DMA，立刻返回。
-  * @param  buf   帧首地址
-  * @param  len   帧长（1..USART2_TX_SLOT_BYTES）
-  * @param  prio  USART2_TX_PRIO_HIGH / USART2_TX_PRIO_LOW
+  * @param[in] buf   帧首地址
+  * @param[in] len   帧长（1..USART2_TX_SLOT_BYTES）
+  * @param[in] prio  USART2_TX_PRIO_HIGH / USART2_TX_PRIO_LOW
   * @retval 1 = 已入队；0 = 拒绝
   * @note   拷贝放在临界区外，槽在拷贝期间被标记 FILLING，别的调用者看不到它。
   */
@@ -425,8 +415,8 @@ uint8_t Usart2_SendAsyncEx(const uint8_t *buf, uint16_t len, uint8_t prio)
 
 /**
   * @brief  非阻塞发送（默认低优先级，用于反馈）。
-  * @param  buf  帧首地址
-  * @param  len  帧长
+  * @param[in] buf  帧首地址
+  * @param[in] len  帧长
   * @retval 1 = 已入队；0 = 拒绝
   */
 uint8_t Usart2_SendAsync(const uint8_t *buf, uint16_t len)
@@ -440,8 +430,8 @@ uint8_t Usart2_SendAsync(const uint8_t *buf, uint16_t len)
 
 /**
   * @brief  从 FIFO 取一个字节及其到达时刻。
-  * @param  b           输出：字节；可为 NULL
-  * @param  arrive_cyc  输出：到达瞬间的 DWT->CYCCNT；可为 NULL
+  * @param[out] b           输出：字节；可为 NULL
+  * @param[out] arrive_cyc  输出：到达瞬间的 DWT->CYCCNT；可为 NULL
   * @retval 1 = 取到；0 = FIFO 空或未就绪
   */
 uint16_t Usart2_ReadByte(uint8_t *b, uint32_t *arrive_cyc)
@@ -495,8 +485,7 @@ uint16_t Usart2_ReadByte(uint8_t *b, uint32_t *arrive_cyc)
 
 /**
   * @brief  读统计副本。
-  * @param  stats  输出；NULL 时为空操作
-  * @retval 无
+  * @param[out] stats  输出；NULL 时为空操作
   */
 void Usart2_GetStats(Usart2_Stats_t *stats)
 {
@@ -515,8 +504,6 @@ void Usart2_GetStats(Usart2_Stats_t *stats)
 
 /**
   * @brief  清统计（不清 FIFO）。
-  * @param  无
-  * @retval 无
   */
 void Usart2_ResetStats(void)
 {
@@ -533,7 +520,6 @@ void Usart2_ResetStats(void)
 
 /**
   * @brief  USART2 中断服务：取字节、打时间戳、入 FIFO、清错误。
-  * @param  无
   * @retval 1 = 本次取到新字节；0 = 无新字节
   * @note   中断里只搬字节，不解析帧、不组包、不 printf（硬约束 4）。
   */
@@ -605,8 +591,6 @@ uint32_t Usart2_IrqHandler(void)
 
 /**
   * @brief  DMA1 Stream6（TX）中断：释放已完成的槽并启动下一帧。
-  * @param  无
-  * @retval 无
   * @note   只释放槽、启动下一帧、计数；不做任何协议相关的事。
   */
 void Usart2_TxDmaIrqHandler(void)

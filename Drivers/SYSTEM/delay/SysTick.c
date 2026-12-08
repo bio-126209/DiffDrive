@@ -23,9 +23,7 @@ static volatile uint32_t s_tick = 0U;
 /**
   * @brief  配置 SysTick 为固定节拍（SYSTICK_TICK_HZ）并启动计数，优先级放到最低。
   *  
-  * @param  无
   *   
-  * @retval  无
   */
 void SysTick_Init(void)
 {
@@ -40,7 +38,6 @@ void SysTick_Init(void)
 /**
   * @brief  读取累计节拍数（1 tick = 1 ms）。
   *  
-  * @param  无
   *   
   * @retval  上电以来的节拍计数。
   */
@@ -51,7 +48,6 @@ uint32_t SysTick_GetTick(void)
 /**
   * @brief  读取经过的毫秒数，与 SysTick_GetTick 等价（保留两种命名）。
   *  
-  * @param  无
   *   
   * @retval  上电以来的毫秒数。
   */
@@ -62,9 +58,8 @@ uint32_t SysTick_GetMs(void)
 /**
   * @brief  基于毫秒计数做忙等延时，不用中断。
   *  
-  * @param  ms  延时长度，单位毫秒
+  * @param[in] ms  延时长度，单位毫秒
   *   
-  * @retval  无
   */
 void SysTick_DelayMs(uint32_t ms)
 {
@@ -88,9 +83,7 @@ void SysTick_DelayMs(uint32_t ms)
 /**
   * @brief  把节拍计数清零（SysTick 继续运行）。
   *  
-  * @param  无
   *   
-  * @retval  无
   */
 void SysTick_Reset(void)
 {
@@ -99,9 +92,8 @@ void SysTick_Reset(void)
 /**
   * @brief  用计数差值折算出的忙等微秒延时，精度受主频与循环开销限制。
   *  
-  * @param  us  延时长度，单位微秒
+  * @param[in] us  延时长度，单位微秒
   *   
-  * @retval  无
   */
 void SysTick_DelayUs(uint32_t us)
 {
@@ -168,9 +160,7 @@ void SysTick_DelayUs(uint32_t us)
 /**
   * @brief  节拍中断的内容：累加毫秒计数。
   *  
-  * @param  无
   *   
-  * @retval  无
   */
 void SysTick_ISR(void)
 {

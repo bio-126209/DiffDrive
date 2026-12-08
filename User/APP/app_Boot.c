@@ -13,10 +13,14 @@
 #include "app_Boot.h"
 #include "Iap_Meta.h"
 
-/** @brief 最近一次读到的元数据快照；s_meta_valid = 0 时其余字段无意义 */
-static Iap_Meta_Record_t s_meta;
-static uint8_t           s_meta_valid = 0U;
+static Iap_Meta_Record_t s_meta;                 /**< 最近一次读到的 Boot 元数据快照；s_meta_valid=0 时其余字段无意义 */
+static uint8_t           s_meta_valid = 0U;      /**< 1 = 上电读取元数据成功，0 = 读取失败或无记录；仅启动时写一次 */
 
+/**
+ * @brief 从 Boot 元数据区读入安装记录并刷新模块缓存。
+ *
+ * @note 调度器启动前调用；只读 Flash 元数据区，不擦写、不打印。
+ */
 void App_Boot_Init(void)
 {
     if (Iap_Meta_Load(&s_meta) == IAP_META_OK)
@@ -30,11 +34,11 @@ void App_Boot_Init(void)
 }
 
 /**
- * @brief  返回 Boot 记录的安装状态名
+ * @brief 取 Boot 记录的安装状态名。
  *
- * @retval 常量字符串（不分配内存）
+ * @return 常量字符串（"NONE" 或 Boot 侧状态名），不分配内存
+ * @note 元数据无效时返回 "NONE"；返回的是常量，调用方不得修改。
  */
-
 const char *App_Boot_StateName(void)
 {
     if (s_meta_valid == 0U)
@@ -45,11 +49,10 @@ const char *App_Boot_StateName(void)
 }
 
 /**
- * @brief  返回 Boot 记录的运行镜像长度
+ * @brief 取 Boot 记录的运行镜像长度。
  *
- * @retval 字节数；元数据无效时为 0
+ * @return 镜像字节数；元数据无效时返回 0
  */
-
 uint32_t App_Boot_ImageLen(void)
 {
     if (s_meta_valid == 0U)
@@ -60,12 +63,11 @@ uint32_t App_Boot_ImageLen(void)
 }
 
 /**
- * @brief  向 Boot 提交 healthy 握手（当前为预留接口）
+ * @brief 向 Boot 提交一次 healthy 握手（当前为预留接口）。
  *
- * @retval 无
- * @note   元数据重写会擦除扇区，须在确认系统已稳定后调用；APP 与 Boot 配套完成前不启用。
+ * @note 元数据重写会擦除扇区，须在确认系统已稳定后调用；
+ *       APP_BOOT_HEALTH_ENABLE=0 时函数体为空，APP 与 Boot 配套完成前不启用。
  */
-
 void App_Boot_NotifyHealthy(void)
 {
 #if (APP_BOOT_HEALTH_ENABLE != 0)

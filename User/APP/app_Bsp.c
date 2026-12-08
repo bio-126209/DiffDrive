@@ -50,9 +50,7 @@ static uint8_t s_led_ready = 0U;  /* 两灯是否已初始化：0 = 时钟/引�
 /**
   * @brief  板级初始化总入口：按开关初始化电机与按键、LED，并标记 LED 可用。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void App_Bsp_Init(void)
 {
@@ -80,9 +78,7 @@ void App_Bsp_Init(void)
 /**
   * @brief  故障安全关断：停全部电机输出并熄灭 LED，可在初始化前后安全调用。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void App_Bsp_SafeOff(void)
 {
@@ -96,9 +92,7 @@ void App_Bsp_SafeOff(void)
 /**
   * @brief  熄灭两颗 LED；LED 尚未初始化时直接返回。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void App_Bsp_LedsOff(void)
 {

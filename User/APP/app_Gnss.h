@@ -48,34 +48,56 @@ typedef struct
     uint32_t         pass_max_ms;   /* 单轮读取+解析的最长耗时（ms），供时序回归用 */
 } App_Gnss_Snapshot_t;
 
+/**
+ * @brief 初始化 GNSS 解析器与 UART5 接收通道。
+ *
+ */
 void       App_Gnss_Init(void);
+
+/**
+ * @brief 创建 GNSS 接收任务。
+ *
+ * @return pdPASS 创建成功；pdFAIL 失败（堆不足）
+ */
 BaseType_t App_Gnss_Create(void);
+
+/**
+ * @brief 取一份统一快照（解析状态 + UART5 统计）。
+ *
+ * @param[out]  out  输出快照，不可为 NULL
+ */
 void       App_Gnss_GetSnapshot(App_Gnss_Snapshot_t *out);
+
+/**
+ * @brief 运行解析器自测。
+ *
+ * @return 1 全部通过；0 存在失败项
+ */
 uint8_t    App_Gnss_SelfTest(void);
 
-extern TaskHandle_t      g_app_gnss_task;
-extern volatile int32_t  g_app_gnss_create_ret;
-extern volatile uint32_t g_app_gnss_bytes;
-extern volatile uint32_t g_app_gnss_sentences;
-extern volatile uint8_t  g_app_gnss_online;
-extern volatile uint32_t g_app_gnss_stack_min;
-extern volatile uint32_t g_app_gnss_pass_max_ms;
-extern volatile uint8_t  g_app_gnss_selftest;
-extern volatile uint32_t g_app_gnss_selftest_fail;
+extern TaskHandle_t      g_app_gnss_task;            /**< 接收任务句柄，NULL = 未创建 */
+extern volatile int32_t  g_app_gnss_create_ret;      /**< xTaskCreate 返回值，pdPASS(1) = 成功 */
+extern volatile uint32_t g_app_gnss_bytes;           /**< 累计从 UART5 读出的字节数 */
+extern volatile uint32_t g_app_gnss_sentences;       /**< 累计解析成功的 NMEA 句数 */
+extern volatile uint8_t  g_app_gnss_online;          /**< 1 = 过期窗口内收到过合法语句 */
+extern volatile uint32_t g_app_gnss_stack_min;       /**< 任务栈高水位（字节） */
+extern volatile uint32_t g_app_gnss_pass_max_ms;     /**< 单轮读取+解析的最长耗时（ms） */
+extern volatile uint8_t  g_app_gnss_selftest;        /**< 自测结果：1 通过，0 失败 */
+extern volatile uint32_t g_app_gnss_selftest_fail;   /**< 自测失败项位图，0 = 全部通过 */
 
 /* 定位状态镜像：Watch 直接读，不需要 \\app_Gnss\\s_pub 限定语法 */
-extern volatile uint8_t  g_app_gnss_fix_valid;       /* 1=当前有有效解 */
-extern volatile uint8_t  g_app_gnss_fix_kind;        /* 0=无解 1=卫星解 2=推算 */
-extern volatile uint8_t  g_app_gnss_satellites;      /* 参与定位卫星数 */
-extern volatile uint16_t g_app_gnss_hdop_x100;       /* HDOP×100 */
-extern volatile double   g_app_gnss_lat_deg;         /* 十进制度，南纬负 */
-extern volatile double   g_app_gnss_lon_deg;         /* 十进制度，西经负 */
-extern volatile float    g_app_gnss_alt_m;           /* 海拔 m */
-extern volatile uint32_t g_app_gnss_rmc_ok;          /* RMC 状态 A 累计 */
-extern volatile uint32_t g_app_gnss_rmc_invalid;     /* RMC 状态 V 累计 */
-extern volatile uint32_t g_app_gnss_gga_ok;          /* GGA 质量>=1 累计 */
-extern volatile uint32_t g_app_gnss_drop_checksum;   /* 校验失败累计，应为 0 */
-extern volatile uint32_t g_app_gnss_position_age_ms; /* 位置年龄 ms */
+extern volatile uint8_t  g_app_gnss_fix_valid;       /**< 1 = 当前有有效定位解 */
+extern volatile uint8_t  g_app_gnss_fix_kind;        /**< 0 = 无解，1 = 卫星解，2 = 推算 */
+extern volatile uint8_t  g_app_gnss_satellites;      /**< 参与定位卫星数（0~32） */
+extern volatile uint16_t g_app_gnss_hdop_x100;       /**< HDOP×100，25.5 -> 2550 */
+extern volatile double   g_app_gnss_lat_deg;         /**< 纬度（十进制度，南纬为负） */
+extern volatile double   g_app_gnss_lon_deg;         /**< 经度（十进制度，西经为负） */
+extern volatile float    g_app_gnss_alt_m;           /**< 海拔（m） */
+extern volatile uint32_t g_app_gnss_rmc_ok;          /**< RMC 状态 A 累计句数 */
+extern volatile uint32_t g_app_gnss_rmc_invalid;     /**< RMC 状态 V 累计句数 */
+extern volatile uint32_t g_app_gnss_gga_ok;          /**< GGA 质量>=1 累计句数 */
+extern volatile uint32_t g_app_gnss_drop_checksum;   /**< 校验失败累计，正常应恒为 0 */
+extern volatile uint32_t g_app_gnss_position_age_ms; /**< 位置年龄（ms），渐增即失锁 */
 
 #endif /* __APP_GNSS_H */
 

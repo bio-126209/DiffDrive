@@ -68,7 +68,6 @@ extern volatile uint32_t g_app_log_sent;        /* 已成功发出到串口的�
 /**
   * @brief  初始化日志层：清环形队列与计数，必须在创建任务前调用。
   *
-  * @param  无
   *
   * @retval  1 成功（当前实现恒成功）
   */
@@ -77,7 +76,6 @@ uint8_t App_Log_Init(void);
 /**
   * @brief  创建日志任务，须在调度器启动前调用。
   *
-  * @param  无
   *
   * @retval  pdPASS 创建成功；其它值表示堆不足，调用方按任务创建失败处理
   */
@@ -86,7 +84,7 @@ BaseType_t App_Log_Create(void);
 /**
   * @brief  投递一条已经拼好的整行文本（内含 '\r\n'），不复制第二遍。
   *
-  * @param  text  以 NUL 结尾的字符串，NULL 或空串直接忽略
+  * @param[in] text  以 NUL 结尾的字符串，NULL 或空串直接忽略
   *
   * @retval  无
   */
@@ -95,7 +93,7 @@ void App_Log_Raw(const char *text);
 /**
   * @brief  按 printf 语义格式化后投递，等价于 printf 的延迟版本。
   *
-  * @param  fmt  格式串
+  * @param[in] fmt  格式串
   * @param  ...  与格式串匹配的参数
   *
   * @retval  无
@@ -105,9 +103,9 @@ void App_Log_Printf(const char *fmt, ...);
 /**
   * @brief  带等级与模块标签投递：输出形如 "[E][NET] xxx\r\n"。
   *
-  * @param  level  等级，决定 [E]/[W]/[I]/[D] 前缀
-  * @param  tag    模块短标签，如 "NET"、"IMU"、NULL 表示不加标签
-  * @param  fmt    格式串
+  * @param[in] level  等级，决定 [E]/[W]/[I]/[D] 前缀
+  * @param[in] tag    模块短标签，如 "NET"、"IMU"、NULL 表示不加标签
+  * @param[in] fmt    格式串
   * @param  ...    与格式串匹配的参数
   *
   * @retval  无
@@ -117,7 +115,6 @@ void App_Log_Write(App_Log_Level_t level, const char *tag, const char *fmt, ...)
 /**
   * @brief  读取被丢弃的消息数（诊断用）。
   *
-  * @param  无
   *
   * @retval  自初始化以来因队列满丢弃的条数
   */

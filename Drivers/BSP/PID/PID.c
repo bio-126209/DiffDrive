@@ -40,7 +40,7 @@
 /**
   * @brief  判断浮点数是否为有限值（排除 NaN 与无穷大）。
   *  
-  * @param  v  待判断的浮点数
+  * @param[in] v  待判断的浮点数
   *   
   * @retval 1 = 有限值；0 = NaN 或无穷大
   */
@@ -61,9 +61,9 @@ static uint8_t PID_IsFinite(float v)
 /**
   * @brief  把数值限幅到 [lo, hi] 区间。
   *  
-  * @param  v  输入值
-  * @param  lo  下限
-  * @param  hi  上限
+  * @param[in] v  输入值
+  * @param[in] lo  下限
+  * @param[in] hi  上限
   *   
   * @retval 限幅后的值
   */
@@ -84,7 +84,7 @@ static float PID_Clamp(float v, float lo, float hi)
 /**
   * @brief  检查参数结构是否可用（非空、各系数有限、周期合法）。
   *  
-  * @param  p  待检查的参数结构
+  * @param[in] p  待检查的参数结构
   *   
   * @retval 1 = 参数可用；0 = 参数非法
   */
@@ -125,8 +125,8 @@ static uint8_t PID_ParamsValid(const PID_Params_t *p)
 /**
   * @brief  保存参数并复位控制器内部状态。
   *  
-  * @param  pid  控制器对象
-  * @param  param  参数结构，内部按值保存
+  * @param[in,out] pid  控制器对象
+  * @param[in] param  参数结构，内部按值保存
   *   
   * @retval 1 = 初始化成功；0 = 参数为空或非法
   */
@@ -158,9 +158,8 @@ uint8_t PID_Init(PID_t *pid, const PID_Params_t *param)
 /**
   * @brief  清零积分、上次误差与输出，保留参数。
   *  
-  * @param  pid  控制器对象
+  * @param[in,out] pid  控制器对象
   *   
-  * @retval 无
   */
 void PID_Reset(PID_t *pid)
 {
@@ -181,11 +180,11 @@ void PID_Reset(PID_t *pid)
 /**
   * @brief  执行一次位置式 PID 运算，输出限幅结果。
   *  
-  * @param  pid  控制器对象
-  * @param  target  目标值
-  * @param  measured  测量值
-  * @param  dt_s  本次与上次计算的间隔，单位秒
-  * @param  out  输出参数，回填本次控制量
+  * @param[in,out] pid  控制器对象
+  * @param[in] target  目标值
+  * @param[in] measured  测量值
+  * @param[in] dt_s  本次与上次计算的间隔，单位秒
+  * @param[out] out  输出参数，回填本次控制量
   *   
   * @retval PID_OK 表示输出有效；其它值表示未初始化、参数非法或输入异常
   */
@@ -305,7 +304,6 @@ PID_Status_t PID_Calculate(PID_t *pid, float target, float measured,
 /**
   * @brief  离线自检：用固定参数跑阶跃、限幅、饱和恢复、Reset 首拍与非法 dt 等用例。
   *  
-  * @param  无
   *   
   * @retval 失败位掩码（0 = 全部通过），各位定义见 PID_ST_xxx
   */

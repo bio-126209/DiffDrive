@@ -25,13 +25,11 @@
 
 /* DWT_DELAY_MAX_CYCLES 在 Dwt.h 里给出默认值（0x40000000），可被工程 Define 覆盖 */
 
-static uint8_t s_dwt_ready = 0U;
+static uint8_t s_dwt_ready = 0U; /**< Dwt_Init 成功后置 1；未就绪时延时/计时接口按未初始化处理 */
 /**
   * @brief  使能跟踪单元时钟与 DWT 周期计数器，并把计数清零。
   *  
-  * @param  无
   *   
-  * @retval  无
   */
 void Dwt_Init(void)
 {
@@ -44,7 +42,6 @@ void Dwt_Init(void)
 /**
   * @brief  查询 DWT 周期计数器是否已初始化完成。
   *  
-  * @param  无
   *   
   * @retval  1 = 可用；0 = 未初始化。
   */
@@ -55,7 +52,6 @@ uint8_t Dwt_IsReady(void)
 /**
   * @brief  读取当前 DWT 周期计数（32 位，约 25 s @168 MHz 回绕）。
   *  
-  * @param  无
   *   
   * @retval  启动以来的 CPU 周期数。
   */
@@ -66,7 +62,6 @@ uint32_t Dwt_GetCycles(void)
 /**
   * @brief  把当前周期计数按系统主频换算成微秒数。
   *  
-  * @param  无
   *   
   * @retval  启动以来的微秒数；主频异常时为 0。
   */
@@ -79,7 +74,7 @@ uint32_t Dwt_GetUs(void)
 /**
   * @brief  把周期数按系统主频换算成微秒。
   *  
-  * @param  cycles  待换算的周期数
+  * @param[in] cycles  待换算的周期数
   *   
   * @retval  折算后的微秒数
   */
@@ -92,9 +87,8 @@ uint32_t Dwt_CyclesToUs(uint32_t cycles)
 /**
   * @brief  忙等指定周期数。
   *  
-  * @param  cycles  需要等待的周期数
+  * @param[in] cycles  需要等待的周期数
   *   
-  * @retval  无
   */
 void Dwt_DelayCycles(uint32_t cycles)
 {
@@ -114,9 +108,8 @@ void Dwt_DelayCycles(uint32_t cycles)
 /**
   * @brief  忙等指定微秒数，按周期计数实现。
   *  
-  * @param  us  延时长度，单位微秒
+  * @param[in] us  延时长度，单位微秒
   *   
-  * @retval  无
   */
 void Dwt_DelayUs(uint32_t us)
 {
@@ -140,9 +133,8 @@ void Dwt_DelayUs(uint32_t us)
 /**
   * @brief  忙等指定毫秒数，内部按微秒逐个累加。
   *  
-  * @param  ms  延时长度，单位毫秒
+  * @param[in] ms  延时长度，单位毫秒
   *   
-  * @retval  无
   */
 void Dwt_DelayMs(uint32_t ms)
 {

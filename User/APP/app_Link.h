@@ -89,7 +89,7 @@ void     Link_Init(void);
 
 /**
   * @brief  链路任务主体（由 Link_Init 创建，周期 10 ms，优先级 5）。
-  * @param  arg  FreeRTOS 任务参数，未使用
+  * @param[in] arg  FreeRTOS 任务参数，未使用
   * @retval 无（不返回）
   */
 void     Link_Task(void *arg);
@@ -104,8 +104,8 @@ void     Link_OnControlTick(void);
 
 /**
   * @brief  取当前应下发给电机的目标转速（RPM）。
-  * @param  left_rpm   输出：左轮目标（RPM）；可为 NULL
-  * @param  right_rpm  输出：右轮目标（RPM）；可为 NULL
+  * @param[out] left_rpm   输出：左轮目标（RPM）；可为 NULL
+  * @param[out] right_rpm  输出：右轮目标（RPM）；可为 NULL
   * @retval 1 = 目标自上次调用后发生变化，需要重新下发给电机；
   *         0 = 无变化（调用方可以不重复设置）
   * @note   只在电机任务（Link_OnControlTick 的调用者）里用。
@@ -144,8 +144,8 @@ uint8_t  Link_SelfTestOk(void);
 /**
   * @brief  计算 CRC16/CCITT-FALSE（poly 0x1021, init 0xFFFF, refin/refout=false,
   *         xorout 0）。导出给自测与上位机对拍用。
-  * @param  data  数据首地址
-  * @param  len   长度
+  * @param[in] data  数据首地址
+  * @param[in] len   长度
   * @retval CRC 值
   */
 uint16_t Link_Crc16(const uint8_t *data, uint16_t len);

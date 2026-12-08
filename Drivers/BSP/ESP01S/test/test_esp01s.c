@@ -16,37 +16,34 @@
 
 #include "../ESP01S.h"
 
-static int g_fail;
-static int g_case;
+static int g_fail; /**< 累计失败的断言数，main 据此决定退出码 */
+static int g_case; /**< 当前用例号，Begin 里递增并打印 */
 
 /**
- * @brief  测试替身：记录发给模块的命令字节
+ * @brief 发送替身：丢弃命令字节，直接回报满额。
  *
- * @param[in]  data  待发送数据
- * @param[in]  len   长度
- *
- * @retval 恒等于 len
+ * @param[in]  data 待发往模块的 AT 命令字节（本替身不使用）
+ * @param[in]  len  字节数
+ * @return 恒为 len，表示命令已全部发出
+ * @note 模拟 AT 下行成功；用例只校验解析器行为，不核对发出的命令内容。
  */
-
 static uint16_t TxStub(const uint8_t *data, uint16_t len)
 {
     (void)data;
     return len;
 }
 
-static char     g_rx[512];
-static uint16_t g_rx_len;
+static char     g_rx[512]; /**< 模组侧收到的 AT 命令拼接缓冲 */
+static uint16_t g_rx_len; /**< g_rx 里已拼接的字节数 */
 static int      g_evt_ok, g_evt_fail, g_evt_tcp_up, g_evt_tcp_down, g_evt_send_ok;
 
 /**
- * @brief  测试替身：记录 +IPD 交付的正文
+ * @brief 接收替身：把 +IPD 交付的正文累积进 g_rx。
  *
- * @param[in]  data  正文片段
- * @param[in]  len   长度
- *
- * @retval 无
+ * @param[in]  data 正文片段起点
+ * @param[in]  len  片段字节数
+ * @note 超出 g_rx 容量的尾巴丢弃；g_rx_len 是断言时用的累计长度。
  */
-
 static void RxSink(const uint8_t *data, uint16_t len)
 {
     if ((uint32_t)g_rx_len + (uint32_t)len <= sizeof(g_rx))
@@ -57,16 +54,14 @@ static void RxSink(const uint8_t *data, uint16_t len)
 }
 
 /**
- * @brief  测试替身：记录 TCP_UP / TCP_DOWN / SEND_OK 事件
+ * @brief 事件替身：按事件类型累加各自的计数器。
  *
- * @param[in]  evt      事件类型
- * @param[in]  topic    MQTT 主题（socket 事件恒为 0）
- * @param[in]  payload  载荷（恒为 0）
- * @param[in]  len      载荷长度
- *
- * @retval 无
+ * @param[in]  evt     事件类型（OK/FAIL/TCP_UP/TCP_DOWN/SEND_OK）
+ * @param[in]  topic   MQTT 主题，socket 类事件恒为 0
+ * @param[in]  payload 载荷指针，本替身不使用
+ * @param[in]  len     载荷长度，本替身不使用
+ * @note 只统计上述 5 类事件，READY、WIFI、MQTT 等其余事件直接忽略。
  */
-
 static void EvtCb(Esp01s_Event_t evt, const char *topic, const uint8_t *payload, uint16_t len)
 {
     (void)topic;
@@ -80,13 +75,11 @@ static void EvtCb(Esp01s_Event_t evt, const char *topic, const uint8_t *payload,
 }
 
 /**
- * @brief  打印用例标题并复位计数
+ * @brief 打印用例标题，复位计数器与解析器。
  *
- * @param[in]  name  用例名
- *
- * @retval 无
+ * @param[in]  name 用例名，打印在 "case NN" 之后
+ * @note 清 g_rx 与五类事件计数，并调 Esp01s_Reset/ResetStats，保证用例互不影响。
  */
-
 static void Begin(const char *name)
 {
     g_case++;
@@ -99,14 +92,12 @@ static void Begin(const char *name)
 }
 
 /**
- * @brief  断言并累计通过/失败数
+ * @brief 断言：失败时打印 [FAIL] 并累加 g_fail。
  *
- * @param[in]  cond  断言条件
- * @param[in]  what  断言说明
- *
- * @retval 无
+ * @param[in]  cond 断言条件，非 0 视为通过
+ * @param[in]  what 断言说明，失败时原样打印
+ * @note 不中断用例，也不统计通过数；main 末尾据 g_fail 决定退出码。
  */
-
 static void Check(int cond, const char *what)
 {
     if (!cond)
@@ -117,35 +108,32 @@ static void Check(int cond, const char *what)
 }
 
 /**
- * @brief  打印本用例结果
+ * @brief 打印本用例的结束标记 "ok"。
  *
- * @retval 无
+ * @note 用例结尾无条件调用，断言失败时同样会打印，不能拿它当作通过标记。
  */
-
 static void End(void)
 {
     printf("  ok\n");
 }
 
 /**
- * @brief  把字符串按字节喂入解析器
+ * @brief 把字符串按一次写入喂给解析器。
  *
- * @param[in]  s  以 '\0' 结尾的模拟串口输入
- *
- * @retval 无
+ * @param[in]  s 以 '\0' 结尾的模拟串口输入
+ * @note 拆包场景就多次调用；本函数不做任何切分，边界由调用者决定。
  */
-
 static void FeedStr(const char *s)
 {
     Esp01s_Feed((const uint8_t *)s, (uint16_t)strlen(s));
 }
 
 /**
- * @brief  主机自测入口（gcc 编译，不依赖 MCU）
+ * @brief 主机自测入口：跑完 10 个 +IPD 与事件用例并汇总。
  *
- * @retval 0  全部用例通过；1  存在失败
+ * @return 0 全部通过；1 存在失败
+ * @note 用合成字节流直接喂 Esp01s_Feed，模拟串口收包，不依赖 MCU 与外设。
  */
-
 int main(void)
 {
     Esp01s_Stats_t st;

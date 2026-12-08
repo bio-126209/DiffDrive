@@ -132,8 +132,8 @@ void Imu_Feed(const uint8_t *data, uint16_t len);
 
 /**
   * @brief  取最近一次有效帧
-  * @param  out   输出缓冲（可为 NULL，此时只取计数）
-  * @param  count 输出累计有效帧计数（可为 NULL）；调用方比较前后两次即可判断"有新帧"
+  * @param[out] out   输出缓冲（可为 NULL，此时只取计数）
+  * @param[out] count 输出累计有效帧计数（可为 NULL）；调用方比较前后两次即可判断"有新帧"
   * @retval 1 至少解析过一帧；0 尚无有效帧
   */
 uint8_t Imu_GetLatest(Imu_Frame_t *out, uint32_t *count);
@@ -151,7 +151,7 @@ extern Imu_Stats_t g_imu_stats;
 
 /**
   * @brief  轻量自检：用协议文档第 15 页的 95 字节示例帧验证解析与重同步
-  * @param  fail_mask 输出失败用例位图（可为 NULL）：bit0 整帧、bit1 逐字节、
+  * @param[out] fail_mask 输出失败用例位图（可为 NULL）：bit0 整帧、bit1 逐字节、
   *                   bit2 噪声同步、bit3 坏校验后重同步、bit4 粘包、
   *                   bit5 未知 ID/0 长度 TLV、bit6 空 payload
   * @retval 1 全部通过；0 有失败（看 fail_mask）

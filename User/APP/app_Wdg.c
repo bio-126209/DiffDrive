@@ -40,7 +40,6 @@ static TaskHandle_t s_task = NULL;           /* 喂狗任务句柄，供调试�
   *
   * @note   故障态（g_app_fault != APP_FAULT_NONE）下直接跳过喂狗，让 IWDG 在
   *         2 s 内复位；这是"故障停机"与"看门狗"合并后的新行为。
-  * @retval 无
   */
 static void App_WdgTask(void *pv_parameters)
 {
@@ -102,7 +101,6 @@ static void App_WdgTask(void *pv_parameters)
   *
   * @note   LSI 由 IWDG 使能时自动打开，不需要先开 RCC_LSICmd。
   * @note   预分频 64 / 重装 1000 → 标称 2 s；LSI 偏差只改变实际时长。
-  * @retval 无
   */
 void App_Wdg_Init(void)
 {
@@ -146,7 +144,6 @@ BaseType_t App_Wdg_Create(void)
   * @param[in]  id  心跳编号
   *
   * @note   编号越界直接忽略，防止误传把无关位置起来掩盖卡死。
-  * @retval 无
   */
 void App_Wdg_CheckIn(App_Wdg_Id_t id)
 {

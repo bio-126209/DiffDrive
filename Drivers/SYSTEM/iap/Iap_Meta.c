@@ -32,7 +32,7 @@
 
 /**
   * @brief  取第 index 个槽的只读指针
-  * @param  index 槽号 0~511
+  * @param[in] index 槽号 0~511
   * @retval 槽地址（调用方保证 index < IAP_META_SLOT_COUNT）
   */
 static const Iap_Meta_Record_t *Iap_Meta_SlotPtr(uint32_t index)
@@ -60,8 +60,8 @@ static Iap_Meta_Status_t Iap_Meta_Erase(void)
 
 /**
   * @brief  按“magic 先、commit 最后”的顺序把一条记录写进指定槽，并回读比对
-  * @param  addr 槽起始地址
-  * @param  rec  记录（已填好 magic/seq/crc32/commit）
+  * @param[in] addr 槽起始地址
+  * @param[in] rec  记录（已填好 magic/seq/crc32/commit）
   * @retval 1 成功且回读一致，0 失败
   */
 static uint8_t Iap_Meta_ProgramRecord(uint32_t addr, const Iap_Meta_Record_t *rec)
@@ -118,8 +118,8 @@ static uint8_t Iap_Meta_ProgramRecord(uint32_t addr, const Iap_Meta_Record_t *re
 
 /**
   * @brief  CRC-32（IEEE 802.3，反射多项式 0xEDB88320，初值与异或值均 0xFFFFFFFF）
-  * @param  data 数据首地址
-  * @param  len  字节数
+  * @param[in] data 数据首地址
+  * @param[in] len  字节数
   * @retval 32 位校验值
   * @note   与 Python 的 zlib.crc32 / binascii.crc32 结果一致，
   *         这样 PC 端生成元数据时不必再单独实现一份。
@@ -157,7 +157,7 @@ uint32_t Iap_Meta_Crc32(const void *data, uint32_t len)
 
 /**
   * @brief  判断一条记录是否完整可信
-  * @param  rec 记录指针（通常指向某个 Flash 槽位）
+  * @param[in] rec 记录指针（通常指向某个 Flash 槽位）
   * @retval 1 = 有效，0 = 无效
   * @note   三重判据：magic 对、commit 已写、CRC32 覆盖前 64 字节且算得上。
   *         半条记录（magic 已写、commit 还没写）在这里被判无效，
@@ -183,7 +183,7 @@ uint8_t Iap_Meta_IsValid(const Iap_Meta_Record_t *rec)
 
 /**
   * @brief  扫描整个元数据扇区，取 seq 最大的有效记录
-  * @param  out 输出缓冲；未找到有效记录时不改写调用者内容
+  * @param[out] out 输出缓冲；未找到有效记录时不改写调用者内容
   * @retval IAP_META_OK / IAP_META_EMPTY / IAP_META_ERR
   * @note   线性扫 512 个槽，只做 IsValid 判断；扇区全空返回 EMPTY，
   *         由调用方决定“当作没有元数据”（Boot 此时走兼容启动路径）。
@@ -245,7 +245,7 @@ uint32_t Iap_Meta_FreeSlots(void)
 
 /**
   * @brief  追加写一条记录到元数据扇区
-  * @param  rec 待写记录；magic / seq / crc32 / commit 由本函数补齐，调用者可留空
+  * @param[in] rec 待写记录；magic / seq / crc32 / commit 由本函数补齐，调用者可留空
   * @retval IAP_META_OK / IAP_META_FULL / IAP_META_ERR
   * @note   写入策略：自动填 magic、seq = 当前最大 seq + 1、crc32；
   *         按“正文 → 保留区 → commit 最后”的字序写，写完逐字回读比对。
@@ -364,7 +364,7 @@ Iap_Meta_Status_t Iap_Meta_Compact(void)
 
 /**
   * @brief  状态码转可读名字，供串口日志使用
-  * @param  state Iap_Meta_State_t 之一
+  * @param[in] state Iap_Meta_State_t 之一
   * @retval 静态字符串；未知值返回 "?"
   */
 const char *Iap_Meta_StateName(uint8_t state)

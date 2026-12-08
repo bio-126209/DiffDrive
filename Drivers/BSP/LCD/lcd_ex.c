@@ -40,9 +40,9 @@
 
 
 /**
- * @brief       ST7789 寄存器初始化代码
- * @param       无
- * @retval      无
+ * @brief ST7789 寄存器初始化序列。
+ *
+ * @note 按 IC 手册逐条写寄存器，含 120 ms 上电延时；须在选定屏型号并配好 FSMC 后调用。
  */
 void lcd_ex_st7789_reginit(void)
 {
@@ -136,9 +136,9 @@ void lcd_ex_st7789_reginit(void)
 }
 
 /**
- * @brief       ILI9341寄存器初始化代码
- * @param       无
- * @retval      无
+ * @brief ILI9341 寄存器初始化序列。
+ *
+ * @note 按 IC 手册逐条写寄存器；须在选定屏型号并配好 FSMC 后调用。
  */
 void lcd_ex_ili9341_reginit(void)
 {
@@ -238,9 +238,9 @@ void lcd_ex_ili9341_reginit(void)
  
 
 /**
- * @brief       NT35310寄存器初始化代码 
- * @param       无
- * @retval      无
+ * @brief NT35310 寄存器初始化序列。
+ *
+ * @note 按 IC 手册逐条写寄存器；须在选定屏型号并配好 FSMC 后调用。
  */
 void lcd_ex_nt35310_reginit(void)
 {
@@ -924,9 +924,9 @@ void lcd_ex_nt35310_reginit(void)
 }
 
 /**
- * @brief       ST7796寄存器初始化代码 
- * @param       无
- * @retval      无
+ * @brief ST7796 寄存器初始化序列。
+ *
+ * @note 按 IC 手册逐条写寄存器；须在选定屏型号并配好 FSMC 后调用。
  */
 void lcd_ex_st7796_reginit(void)
 {
@@ -1028,9 +1028,9 @@ void lcd_ex_st7796_reginit(void)
 }
 
 /**
- * @brief       NT35510寄存器初始化代码 
- * @param       无
- * @retval      无
+ * @brief NT35510 寄存器初始化序列。
+ *
+ * @note 按 IC 手册逐条写寄存器，含 VGH/VGL/Gamma 等分段配置；须在选定屏型号并配好 FSMC 后调用。
  */
 void lcd_ex_nt35510_reginit(void)
 {
@@ -1499,9 +1499,9 @@ void lcd_ex_nt35510_reginit(void)
 }
 
 /**
- * @brief       ILI9806寄存器初始化代码 
- * @param       无
- * @retval      无
+ * @brief ILI9806 寄存器初始化序列。
+ *
+ * @note 按 IC 手册逐条写寄存器；须在选定屏型号并配好 FSMC 后调用。
  */
 void lcd_ex_ili9806_reginit(void)
 {
@@ -1667,9 +1667,9 @@ void lcd_ex_ili9806_reginit(void)
 }
 
 /**
- * @brief       SSD1963寄存器初始化代码 
- * @param       无
- * @retval      无
+ * @brief SSD1963 寄存器初始化序列。
+ *
+ * @note 按 IC 手册逐条写寄存器（含 PLL、时序与背光 PWM）；须在选定屏型号并配好 FSMC 后调用。
  */
 void lcd_ex_ssd1963_reginit(void)
 {

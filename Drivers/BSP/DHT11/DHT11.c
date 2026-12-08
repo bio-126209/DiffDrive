@@ -89,23 +89,23 @@ typedef enum
 
 /* 私有变量 -----------------------------------------------------------------*/
 
-static DHT11_Stats_t        s_dht11_stats;
-static Dht11_WaitMsFn_t     s_wait_fn = NULL;
+static DHT11_Stats_t        s_dht11_stats;      /**< 事务统计累加器：仅任务上下文读写 */
+static Dht11_WaitMsFn_t     s_wait_fn = NULL;   /**< 起始低电平延时钩子；NULL 时用 DWT 忙等 */
 
-static volatile D11_State_t s_state = D11_ST_IDLE;
-static volatile uint32_t    s_fall[DHT11_EDGE_MAX];
-static volatile uint32_t    s_rise[DHT11_EDGE_MAX];
-static volatile uint8_t     s_nfall;
-static volatile uint8_t     s_nrise;
+static volatile D11_State_t s_state = D11_ST_IDLE; /**< 状态机当前态；任务与中断共同读写 */
+static volatile uint32_t    s_fall[DHT11_EDGE_MAX]; /**< 每个下降沿的 DWT 周期，EXTI 中断写 */
+static volatile uint32_t    s_rise[DHT11_EDGE_MAX]; /**< 每个上升沿的 DWT 周期，EXTI 中断写 */
+static volatile uint8_t     s_nfall;            /**< 已记录下降沿个数，0~DHT11_EDGE_MAX */
+static volatile uint8_t     s_nrise;            /**< 已记录上升沿个数，0~DHT11_EDGE_MAX */
 
-static uint32_t             s_trig_ts;          /* 拉低瞬间的 DWT 周期 */
-static uint32_t             s_release_ts;       /* 释放瞬间的 DWT 周期 */
-static uint32_t             s_last_edge_ts;     /* 最近一次边沿的 DWT 周期 */
-static volatile uint32_t    s_done_ts;          /* 捕获完成时刻：判超期只认它，不认任务返回时刻 */
-static volatile uint32_t    s_isr_start_low_us;  /* TIM6 中断写：起始段实际长度（us） */
-static volatile uint32_t    s_isr_ack_delay_us;  /* EXTI 中断写：首个应答下降沿延迟（us） */
-static DHT11_Stats_t        s_dht11_pub;         /* 已发布副本：只由任务在事务收尾后写 */
-static uint32_t             s_tim_per_us = 1U;  /* 分频后每 us 的 TIM6 计数（84MHz->1MHz 时为 1） */
+static uint32_t             s_trig_ts;           /**< 拉低瞬间的 DWT 周期 */
+static uint32_t             s_release_ts;        /**< 释放瞬间的 DWT 周期 */
+static uint32_t             s_last_edge_ts;      /**< 最近一次边沿的 DWT 周期 */
+static volatile uint32_t    s_done_ts;           /**< 捕获完成时刻：判超期只认它，不认任务返回时刻 */
+static volatile uint32_t    s_isr_start_low_us;  /**< TIM6 中断写：起始段实际长度（us） */
+static volatile uint32_t    s_isr_ack_delay_us;  /**< EXTI 中断写：首个应答下降沿延迟（us） */
+static DHT11_Stats_t        s_dht11_pub;         /**< 已发布副本：只由任务在事务收尾后写 */
+static uint32_t             s_tim_per_us = 1U;   /**< 分频后每 us 的 TIM6 计数（84MHz->1MHz 时为 1） */
 
 /* 私有函数声明 -------------------------------------------------------------*/
 
@@ -123,10 +123,11 @@ static DHT11_Status_t D11_Parse(DHT11_Data_t *out);
 /* 私有函数 ----------------------------------------------------------------*/
 
 /**
-  * @brief  取 1 us 对应的 DWT 周期数。
-  * @param  无
-  * @retval 1 us 的周期数（168 MHz 时为 168）
-  */
+ * @brief 取 1 us 对应的 DWT 周期数。
+ *
+ * @return 1 us 的周期数（168 MHz 时为 168），最小为 1
+ * @note 每次现算 SystemCoreClock，不缓存，运行中改频后仍然正确。
+ */
 static uint32_t D11_CyclesPerUs(void)
 {
     uint32_t per_us;
@@ -141,10 +142,10 @@ static uint32_t D11_CyclesPerUs(void)
 }
 
 /**
-  * @brief  设置 DQ 输出电平（开漏：1 = 释放，0 = 主动拉低）。
-  * @param  level  0 = 拉低，非 0 = 释放
-  * @retval 无
-  */
+ * @brief 设置 DQ 输出电平（开漏：1 释放，0 主动拉低）。
+ *
+ * @param[in] level 0 拉低总线；非 0 释放总线交还上拉
+ */
 static void D11_WriteLevel(uint8_t level)
 {
     if (level != 0U)
@@ -158,40 +159,37 @@ static void D11_WriteLevel(uint8_t level)
 }
 
 /**
-  * @brief  释放总线（由上拉拉高）。
-  * @param  无
-  * @retval 无
-  */
+ * @brief 释放总线，由上拉电阻把 DQ 拉高。
+ */
 static void D11_ReleaseBus(void)
 {
     D11_WriteLevel(1U);
 }
 
 /**
-  * @brief  主动拉低总线。
-  * @param  无
-  * @retval 无
-  */
+ * @brief 主动拉低总线，用于发出起始信号。
+ */
 static void D11_DriveLow(void)
 {
     D11_WriteLevel(0U);
 }
 
 /**
-  * @brief  读当前线路电平。
-  * @param  无
-  * @retval 0 = 低，1 = 高
-  */
+ * @brief 读当前线路电平。
+ *
+ * @return 0 低电平；1 高电平
+ */
 static uint8_t D11_PinLevel(void)
 {
     return (GPIO_ReadInputDataBit(DHT11_PORT, DHT11_PIN) != Bit_RESET) ? 1U : 0U;
 }
 
 /**
-  * @brief  起停 EXTI9 中断（事务期间才打开，避免空闲时误进中断）。
-  * @param  enable  1 = 打开，0 = 关闭
-  * @retval 无
-  */
+ * @brief 打开或关闭 DQ 的 EXTI 边沿中断。
+ *
+ * @param[in] enable 0 关闭；非 0 打开（上升沿与下降沿都触发）
+ * @note 只在事务期间打开，空闲时保持关闭，避免总线毛刺误进中断。
+ */
 static void D11_ExtiSet(uint8_t enable)
 {
     EXTI_InitTypeDef exti;
@@ -205,10 +203,11 @@ static void D11_ExtiSet(uint8_t enable)
 }
 
 /**
-  * @brief  让 TIM6 在 us 微秒后产生一次更新中断（单次计时）。
-  * @param  us  延时值（us），范围 1..65535
-  * @retval 无
-  */
+ * @brief 让 TIM6 在指定微秒后产生一次更新中断（单次计时）。
+ *
+ * @param[in] us 延时值（us），内部夹限到 1..65535 个计数
+ * @note 先判溢出再相乘，避免乘法结果悄悄落进 16 位范围；写 ARR 之前先停表并清挂起。
+ */
 static void D11_TimerArmUs(uint32_t us)
 {
     uint32_t ticks;
@@ -235,10 +234,11 @@ static void D11_TimerArmUs(uint32_t us)
 }
 
 /**
-  * @brief  结束接收：关边沿中断、停定时器、清挂起。
-  * @param  无
-  * @retval 无
-  */
+ * @brief 结束接收：关边沿中断、停定时器、清挂起并交还总线。
+ *
+ * @note 任何收尾路径都必须经由本函数把总线交还上拉，否则模块认为主机仍占用
+ *       总线，下一次事务必然失败（T026-R03）。
+ */
 static void D11_StopCapture(void)
 {
     D11_ExtiSet(0U);
@@ -252,12 +252,11 @@ static void D11_StopCapture(void)
 }
 
 /**
-  * @brief  发布一份已完成的事务诊断，供屏幕等只读读者使用。
-  * @note   结构体拷贝在 PRIMASK 极短临界区内完成（约几十字节），
-  *         不解析、不格式化、不等待；中断侧只写 s_isr_* 工作区，不写这里（T026-R05）。
-  * @param  无
-  * @retval 无
-  */
+ * @brief 发布一份已完成的事务诊断，供屏幕等只读读者使用。
+ *
+ * @note 结构体拷贝在 PRIMASK 极短临界区内完成（约几十字节），不解析、不格式化、
+ *       不等待；中断侧只写 s_isr_* 工作区，不写这里（T026-R05）。
+ */
 static void D11_Publish(void)
 {
     uint32_t primask;
@@ -269,10 +268,14 @@ static void D11_Publish(void)
 }
 
 /**
-  * @brief  按捕获到的边沿时间戳解析 40bit 帧。
-  * @param  out  成功时写入测量值
-  * @retval 读取状态
-  */
+ * @brief 按捕获到的边沿时间戳解析 40 bit 帧。
+ *
+ * @param[out] out 解析成功时写入测量值：humidity_x10 单位 0.1 %RH、
+ *                 temperature_x10 单位 0.1 ℃（负温由帧内 bit7 还原）
+ * @return 解析状态：DHT11_STATUS_OK 成功；PROBE 无边沿；BITFLOW 边沿数不足或应答
+ *         电平超范围；CHECKSUM 校验和不符
+ * @note 顺带填写 s_dht11_stats（阶段号、边沿计数、原始帧、各段脉宽），仅任务上下文调用。
+ */
 static DHT11_Status_t D11_Parse(DHT11_Data_t *out)
 {
     uint32_t cpus;
@@ -390,10 +393,12 @@ static DHT11_Status_t D11_Parse(DHT11_Data_t *out)
 /* 公开函数 ----------------------------------------------------------------*/
 
 /**
-  * @brief  配置 PG9、EXTI9 与 TIM6。可重复调用，不采样、不打印。
-  * @param  无
-  * @retval 无
-  */
+ * @brief 配置 PG9、EXTI9 与 TIM6，可重复调用。
+ *
+ * @note PG9 设为开漏输出并开内部上拉；EXTI9 双边沿先关着，事务开始时才开；
+ *       TIM6 按实际 APB1 定时器时钟分频到 1 MHz 并算出 s_tim_per_us。
+ *       只做配置，不采样、不打印；上电初始化阶段调用一次。
+ */
 void DHT11_Init(void)
 {
     GPIO_InitTypeDef        gpio;
@@ -489,21 +494,24 @@ void DHT11_Init(void)
 }
 
 /**
-  * @brief  注册事务轮询期间的让出函数。
-  * @param  fn  等待函数；NULL 表示恢复内部 DWT 忙等（仅裸机调试用）
-  * @retval 无
-  */
+ * @brief 注册事务轮询期间的让出函数。
+ *
+ * @param[in] fn 等待函数；NULL 表示回到内部 DWT 忙等（仅裸机调试用）
+ * @note RTOS 下应注册 vTaskDelay 包装，否则 20 ms 起始段会独占 CPU；只写一个函数指针。
+ */
 void DHT11_SetWaitFn(Dht11_WaitMsFn_t fn)
 {
     s_wait_fn = fn;
 }
 
 /**
-  * @brief  总线电气自检（只回读电平，不发起协议交互）。
-  * @param  low_level   输出：主动拉低期间的电平
-  * @param  high_level  输出：释放期间的电平
-  * @retval 1 = 电气正常，0 = 异常
-  */
+ * @brief 总线电气自检，只回读电平，不发起协议交互。
+ *
+ * @param[out] low_level  主动拉低期间回读的电平，可为 NULL
+ * @param[out] high_level 释放期间回读的电平，可为 NULL
+ * @return 1 电气正常（释放为高、拉低为低）；0 异常（断路、短路或上下拉缺失）
+ * @note 每步各忙等 50 us，整函数约 150 us，可在初始化阶段调用。
+ */
 uint8_t DHT11_BusSelfTest(uint8_t *low_level, uint8_t *high_level)
 {
     uint8_t hi;
@@ -533,10 +541,14 @@ uint8_t DHT11_BusSelfTest(uint8_t *low_level, uint8_t *high_level)
 }
 
 /**
-  * @brief  读一帧温湿度（有界 60 ms，失败不改写 *out）。
-  * @param  out  成功时写入的测量值
-  * @retval 读取状态
-  */
+ * @brief 读一帧温湿度，全程有界约 60 ms，失败不改写 *out。
+ *
+ * @param[out] out 成功时写入测量值（humidity_x10 单位 0.1 %RH，temperature_x10 单位 0.1 ℃）
+ * @return 读取状态：DHT11_STATUS_OK 成功；INVALID_ARG 指针为空；NOT_READY DWT 未就绪
+ *         或上一次事务未收尾；TIMEOUT 超期；PROBE/BITFLOW/CHECKSUM 由解析给出
+ * @note 非可重入的单实例事务：拉低 20 ms 后由 TIM6 中断释放，任务侧按 s_wait_fn
+ *       让出 CPU 轮询状态机；截止时刻按触发瞬间计算，超期帧不解析（T026-R03）。
+ */
 DHT11_Status_t DHT11_Read(DHT11_Data_t *out)
 {
     DHT11_Status_t status;
@@ -662,10 +674,11 @@ DHT11_Status_t DHT11_Read(DHT11_Data_t *out)
 }
 
 /**
-  * @brief  读取诊断快照。
-  * @param  stats  输出；NULL 时为空操作
-  * @retval 无
-  */
+ * @brief 读取诊断快照。
+ *
+ * @param[out] stats 输出诊断副本；NULL 时为空操作
+ * @note 拷贝在 PRIMASK 极短临界区内完成，可被任务与看门狗路径安全调用。
+ */
 void DHT11_GetStats(DHT11_Stats_t *stats)
 {
     uint32_t primask;
@@ -682,10 +695,11 @@ void DHT11_GetStats(DHT11_Stats_t *stats)
 }
 
 /**
-  * @brief  TIM6 更新中断：起始段到点释放总线，或接收静默超时收尾。
-  * @param  无
-  * @retval 无
-  */
+ * @brief TIM6 更新中断：起始段到点释放总线，或接收静默超时收尾。
+ *
+ * @note 中断上下文，耗时仅有几次寄存器读写；只推进 s_state 与 s_isr_* 工作区，
+ *       不解析帧、不打印、不调用可能阻塞的接口。
+ */
 void DHT11_TimIrqHandler(void)
 {
     uint32_t now;
@@ -737,10 +751,11 @@ void DHT11_TimIrqHandler(void)
 }
 
 /**
-  * @brief  EXTI9 双边沿中断：只记时间戳，并按静默看门狗判帧尾。
-  * @param  无
-  * @retval 无
-  */
+ * @brief EXTI9 双边沿中断：只记时间戳，并按静默看门狗判帧尾。
+ *
+ * @note 中断上下文，单次进入只写一个数组元素与计数；到达 DHT11_EDGE_MAX 或静默
+ *       超过 DHT11_EDGE_GAP_US 即停捕获并置 DONE，帧的解析留给任务。
+ */
 void DHT11_ExtiIrqHandler(void)
 {
     uint32_t ts;

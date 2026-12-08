@@ -33,16 +33,16 @@
 #include <string.h>
 
 /* 可观察量 ---------------------------------------------------------------- */
-TaskHandle_t      g_app_imu_task          = NULL;
-volatile int32_t  g_app_imu_create_ret    = 0;
-volatile uint32_t g_app_imu_frames        = 0U;
-volatile uint32_t g_app_imu_online        = 0U;
-volatile uint32_t g_app_imu_rx_bytes      = 0U;
-volatile uint32_t g_app_imu_stack_min     = 0U;
-volatile float    g_app_imu_gyro_z        = 0.0f;
-volatile float    g_app_imu_yaw           = 0.0f;
-volatile uint32_t g_app_imu_selftest      = 0U;
-volatile uint32_t g_app_imu_selftest_fail = 0U;
+TaskHandle_t      g_app_imu_task          = NULL;   /**< IMU 接收任务句柄，NULL = 未创建 */
+volatile int32_t  g_app_imu_create_ret    = 0;      /**< xTaskCreate 返回值，pdPASS(1) = 成功 */
+volatile uint32_t g_app_imu_frames        = 0U;     /**< 累计解析成功的数据帧数 */
+volatile uint32_t g_app_imu_online        = 0U;     /**< 1 = 超时窗口内收到过合法帧 */
+volatile uint32_t g_app_imu_rx_bytes      = 0U;     /**< 累计从 USART6 收到的字节数 */
+volatile uint32_t g_app_imu_stack_min     = 0U;     /**< 任务栈高水位（字节），越小越紧张 */
+volatile float    g_app_imu_gyro_z        = 0.0f;   /**< 最近一帧 Z 轴角速度（deg/s） */
+volatile float    g_app_imu_yaw           = 0.0f;   /**< 最近一帧偏航角（deg，-180~180） */
+volatile uint32_t g_app_imu_selftest      = 0U;     /**< 解析自检结果：1 = 通过，0 = 未跑或失败 */
+volatile uint32_t g_app_imu_selftest_fail = 0U;     /**< 自检失败项位图，0 = 全部通过 */
 
 /* 任务私有状态 ------------------------------------------------------------ */
 static volatile uint8_t  s_notify_enabled = 0U;  /* 任务首次运行后置 1，之前不进 FromISR */
@@ -85,11 +85,10 @@ static void App_Imu_Publish(void);
 /**
   * @brief  把 float 拆成"整数 + 三位小数"，避免 AC5 链接浮点 printf（省 1~2 KB Flash）
   *  
-  * @param  v   待拆分的浮点数
-  * @param  ip  输出：整数部分，符号已带在此
-  * @param  fp  输出：小数部分（0~999 的绝对值）
+  * @param[in] v   待拆分的浮点数
+  * @param[out] ip  输出：整数部分，符号已带在此
+  * @param[out] fp  输出：小数部分（0~999 的绝对值）
   *   
-  * @retval 无
   *
   * @note   C 的除法向零截断，负数的余数也为负，这里取绝对值再交给 %03ld。
   */
@@ -107,15 +106,13 @@ static void App_Imu_Split3(float v, int32_t *ip, int32_t *fp)
 
 /* 整行拼装缓冲：一条 IMU 日志由 HEAD + 三组数据 + 温度跨多次追加组成，
    先攒进这里再一次性投给日志任务，避免半行被别的模块插进来。 */
-static char     s_log_line[APP_LOG_TEXT_MAX];
-static uint16_t s_log_used = 0U;
+static char     s_log_line[APP_LOG_TEXT_MAX];   /**< 日志整行拼装缓冲，仅 IMU 任务写 */
+static uint16_t s_log_used = 0U;                /**< s_log_line 已用字节数（0~APP_LOG_TEXT_MAX-1） */
 
 /**
   * @brief  清空行缓冲，开始拼一条新日志。
   *
-  * @param  无
   *
-  * @retval 无
   */
 static void App_Imu_LineReset(void)
 {
@@ -126,10 +123,9 @@ static void App_Imu_LineReset(void)
 /**
   * @brief  往行缓冲追加一段格式化文本，超长部分直接丢弃。
   *
-  * @param  fmt  格式串
+  * @param[in] fmt  格式串
   * @param  ...  与格式串匹配的参数
   *
-  * @retval 无
   */
 static void App_Imu_LineAppend(const char *fmt, ...)
 {
@@ -160,9 +156,7 @@ static void App_Imu_LineAppend(const char *fmt, ...)
 /**
   * @brief  把行缓冲作为一整行投递给日志任务；缺 CRLF 时自动补齐。
   *
-  * @param  无
   *
-  * @retval 无
   */
 static void App_Imu_LineSend(void)
 {
@@ -190,10 +184,9 @@ static void App_Imu_LineSend(void)
 /**
   * @brief  按固定格式打印一组三轴数据，用整数拆分避免链接浮点 printf。
   *  
-  * @param  tag  该组数据的标签文本
-  * @param  v  指向 3 个元素的数组
+  * @param[in] tag  该组数据的标签文本
+  * @param[in] v  指向 3 个元素的数组
   *   
-  * @retval 无
   */
 static void App_Imu_Log3(const char *tag, const float *v)
 {
@@ -213,9 +206,7 @@ static void App_Imu_Log3(const char *tag, const float *v)
 /**
   * @brief  限频打印一条 IMU 状态日志：有帧时打印三轴与计数，无帧时只打印链路诊断。
   *  
-  * @param  无
   *   
-  * @retval  无
   */
 static void App_Imu_Log(void)
 {
@@ -298,7 +289,7 @@ static void App_Imu_Log(void)
 /**
   * @brief  IMU 任务：等中断通知、取串口数据、喂解析器、限频打印。
   *  
-  * @param  pvParameters  FreeRTOS 传入的任务参数，未使用
+  * @param[in] pvParameters  FreeRTOS 传入的任务参数，未使用
   *   
   * @retval 无（任务不返回）
   */
@@ -393,9 +384,7 @@ static void App_Imu_Task(void *pvParameters)
 /**
   * @brief  在调度器启动前初始化 USART6 与 IMU 解析器（含可选的离线自检）。
   *  
-  * @param  无
   *   
-  * @retval  无
   */
 void App_Imu_Init(void)
 {
@@ -436,7 +425,6 @@ void App_Imu_Init(void)
 /**
   * @brief  创建 IMU 任务。
   *  
-  * @param  无
   *   
   * @retval pdPASS = 创建成功；其它值为失败原因
   */
@@ -458,9 +446,7 @@ BaseType_t App_Imu_Create(void)
 /**
   * @brief  在中断里唤醒 IMU 任务（任务未建好时不通知）。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void App_Imu_IsrNotify(void)
 {
@@ -475,12 +461,11 @@ void App_Imu_IsrNotify(void)
 }
 
 /**
-  * @brief  取 IMU 运行状态快照，供界面或调试观察。
-  *  
-  * @param  out  输出结构，回填快照
-  *   
-  * @retval 无
-  */
+ * @brief 采集一次 IMU 状态并发成整块快照。
+ *
+ * @note IMU 任务上下文调用；组装在临界区外，区内只做结构体赋值。
+ *       "数值 + 有效性 + 年龄"来自同一次采集，不会出现跨拍拼接。
+ */
 static void App_Imu_Publish(void)
 {
     App_Imu_Snapshot_t snap;
@@ -511,13 +496,11 @@ static void App_Imu_Publish(void)
 }
 
 /**
- * @brief  读取最近一次 IMU 姿态快照
+ * @brief 读取最近一次 IMU 姿态快照。
  *
- * @param[out]     out  输出加速度、角速度与欧拉角
- *
- * @retval 无
+ * @param[out]  out  输出加速度、角速度、欧拉角与有效性，不可为 NULL
+ * @note 任意任务上下文可调用；只在短临界区内整块拷贝，不在读侧重算年龄。
  */
-
 void App_Imu_GetSnapshot(App_Imu_Snapshot_t *out)
 {
     if (out == NULL)

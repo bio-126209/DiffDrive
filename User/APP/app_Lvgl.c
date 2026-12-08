@@ -107,22 +107,22 @@ static uint32_t Lvgl_BandsPerFrame(void)
 
 /* ============================ 观察量 ============================ */
 
-TaskHandle_t g_app_lvgl_task          = NULL;
-BaseType_t   g_app_lvgl_create_ret    = pdFAIL;
-uint16_t     g_app_lvgl_lcd_id        = 0U;
-uint16_t     g_app_lvgl_width         = 0U;
-uint16_t     g_app_lvgl_height        = 0U;
-uint8_t      g_app_lvgl_ok            = 0U;
-volatile uint32_t g_app_lvgl_handler_count = 0U;
-volatile uint32_t g_app_lvgl_flush_count   = 0U;
+TaskHandle_t g_app_lvgl_task          = NULL;   /**< LVGL 任务句柄，NULL = 未创建 */
+BaseType_t   g_app_lvgl_create_ret    = pdFAIL; /**< xTaskCreate 返回值，pdPASS = 成功 */
+uint16_t     g_app_lvgl_lcd_id        = 0U;     /**< 识别到的面板控制器 ID（0 = 未识别） */
+uint16_t     g_app_lvgl_width         = 0U;     /**< 屏幕宽度（像素） */
+uint16_t     g_app_lvgl_height        = 0U;     /**< 屏幕高度（像素） */
+uint8_t      g_app_lvgl_ok            = 0U;     /**< 1 = LVGL 初始化成功且任务已跑起来 */
+volatile uint32_t g_app_lvgl_handler_count = 0U; /**< lv_timer_handler 累计调用次数 */
+volatile uint32_t g_app_lvgl_flush_count   = 0U; /**< 刷屏回调累计次数（按缓冲块计） */
 volatile uint32_t g_app_lvgl_fps           = 0U;   /**< 累计平均帧率（flush 次数 / 每帧 8 个缓冲块折算）：自初始化以来的平均，非 1 s 窗口 */
 volatile uint32_t g_app_lvgl_flush_per_s   = 0U;   /**< 每秒 flush 次数（缓冲块数，非帧数） */
 
 /* 统计与面板对象的私有状态：帧率采样基准与电机 PI 面板标签 */
-static uint32_t   s_perf_last_tick  = 0U;    /* 上次采样时的系统滴答 */
-static uint32_t   s_perf_last_flush = 0U;    /* 上次采样时的 flush 计数 */
-static uint32_t   s_perf_ms_total   = 0U;    /* 帧率统计窗口内的毫秒累加 */
-static lv_obj_t  *s_ui_panel        = NULL;  /* 电机 PI 面板上的状态标签 */
+static uint32_t   s_perf_last_tick  = 0U;    /**< 上次采样时的系统滴答 */
+static uint32_t   s_perf_last_flush = 0U;    /**< 上次采样时的 flush 计数 */
+static uint32_t   s_perf_ms_total   = 0U;    /**< 帧率统计窗口内的毫秒累加 */
+static lv_obj_t  *s_ui_panel        = NULL;  /**< 电机 PI 面板上的状态标签 */
 
 /* ============================ 私有函数声明 ============================ */
 
@@ -137,7 +137,7 @@ static void    App_LvglTask(void *pv_parameters);
 /**
   * @brief  判断面板 ID 是否被 LVGL 移植层支持。
   *  
-  * @param  id  面板控制器 ID
+  * @param[in] id  面板控制器 ID
   *   
   * @retval 1 = 支持；0 = 不支持
   */
@@ -164,9 +164,8 @@ static uint8_t Lvgl_IdSupported(uint16_t id)
 /**
   * @brief  统计定时器：只采样帧率与 flush 速率，不操作任何界面对象。
   *  
-  * @param  timer  LVGL 传入的定时器对象
+  * @param[in] timer  LVGL 传入的定时器对象
   *   
-  * @retval 无
   */
 static void Lvgl_UiTimerCb(lv_timer_t *timer)
 {
@@ -209,7 +208,6 @@ static void Lvgl_UiTimerCb(lv_timer_t *timer)
  * @param[in]     size  缓冲容量
  * @param[in]     x10  放大 10 倍的整数
  *
- * @retval 无
  */
 static void Lvgl_FmtTenth(char *dst, uint32_t size, int32_t x10)
 {
@@ -220,10 +218,9 @@ static void Lvgl_FmtTenth(char *dst, uint32_t size, int32_t x10)
 
 /**
   * @brief  把微度坐标格式化成 "度.五位小数"（LVGL 的 printf 不保证支持 %f）。
-  * @param  dst   输出缓冲
-  * @param  size  容量
-  * @param  udeg  微度（已经带符号）
-  * @retval 无
+  * @param[out] dst   输出缓冲
+  * @param[in] size  容量
+  * @param[in] udeg  微度（已经带符号）
   */
 static void Lvgl_FmtUdeg(char *dst, uint32_t size, int32_t udeg)
 {
@@ -235,7 +232,7 @@ static void Lvgl_FmtUdeg(char *dst, uint32_t size, int32_t udeg)
 
 /**
   * @brief  把微度 double 转成 int32 微度（四舍五入，与遥测上报口径一致）。
-  * @param  deg  十进制度
+  * @param[in] deg  十进制度
   * @retval 微度
   */
 static int32_t Lvgl_DegToUdeg(double deg)
@@ -252,9 +249,8 @@ static int32_t Lvgl_DegToUdeg(double deg)
   *         GNSS 定位质量、卫星数、HDOP、经纬度、海拔与地速；IMU 欧拉角。
   *   所有数据都是"读快照"，屏幕慢一拍不会影响闭环与时序。
   *
-  * @param  timer  LVGL 传入的定时器对象
+  * @param[in] timer  LVGL 传入的定时器对象
   *
-  * @retval 无
   */
 static void Lvgl_PanelTimerCb(lv_timer_t *timer)
 {
@@ -427,9 +423,7 @@ static void Lvgl_PanelTimerCb(lv_timer_t *timer)
   * @brief  创建界面：电机参数面板；T024 阶段 2（APP_TIMING_TEST_ENABLE >= 2）再加
  *         进度条与统计标签，其余元素一律不建。
   *  
-  * @param  无
   *   
-  * @retval  无
   */
 static void Lvgl_UiCreate(void)
 {
@@ -493,9 +487,8 @@ static void Lvgl_UiCreate(void)
   *   只读写观察量与 LVGL 控件，不参与任何控制逻辑：
   *   进度条 20 Hz 走 2%；文字每 10 拍（500 ms）刷一次，避免高频重绘把测量变成"测自己"。
   *
-  * @param  timer  LVGL 传入的定时器对象，未使用
+  * @param[in] timer  LVGL 传入的定时器对象，未使用
   *
-  * @retval 无
   */
 static void Lvgl_TestPanelCb(lv_timer_t *timer)
 {
@@ -548,9 +541,7 @@ static void Lvgl_TestPanelCb(lv_timer_t *timer)
 /**
   * @brief  在调度器启动前初始化 DWT、LCD、LVGL 与电机面板，失败时置 g_app_lvgl_ok = 0。
   *  
-  * @param  无
   *   
-  * @retval  无
   */
 void App_Lvgl_Init(void)
 {
@@ -616,7 +607,7 @@ void App_Lvgl_Init(void)
 /**
   * @brief  LVGL 任务：按固定周期调用定时器处理并让出 CPU。
   *  
-  * @param  pv_parameters  FreeRTOS 传入的任务参数，未使用
+  * @param[in] pv_parameters  FreeRTOS 传入的任务参数，未使用
   *   
   * @retval 无（任务不返回）
   */
@@ -655,7 +646,6 @@ static void App_LvglTask(void *pv_parameters)
 
 /**
  * @brief  创建 GUI 任务。
- * @param  无
  * @retval pdPASS 成功；其它值为 xTaskCreate 返回码
  */
 BaseType_t App_Lvgl_Create(void)

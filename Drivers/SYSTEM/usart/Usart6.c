@@ -97,12 +97,12 @@ static volatile uint16_t s_rx_pos = 0U;
 
 /* 软件 FIFO：中断写、任务读；CircleBuffer 自身不带锁，互斥由本文件负责 */
 static uint8_t        s_fifo_storage[USART6_FIFO_SIZE];
-static CircleBuffer_t s_fifo;
+static CircleBuffer_t s_fifo;                    /**< 接收环形缓冲实例：DMA 搬运后由任务读取 */
 
 /* 统计快照（非 static，Watch 可直接展开） */
 Usart6_Stats_t g_usart6_stats;
 
-static uint8_t s_ready = 0U;  /* Init 完成后置 1；Usart6_Read 仅在此时工作 */
+static uint8_t s_ready = 0U;  /**< Init 完成后置 1；Usart6_Read / Usart6_Send 仅在此时工作 */
 
 /* ==========================================================================
  * 私有工具
@@ -112,7 +112,6 @@ static uint8_t s_ready = 0U;  /* Init 完成后置 1；Usart6_Read 仅在此时�
 /**
   * @brief  进入临界区：保存 PRIMASK 后关中断。
   *  
-  * @param  无
   *   
   * @retval 进入前的 PRIMASK，供退出时恢复
   */
@@ -128,9 +127,8 @@ static uint32_t Usart6_EnterCritical(void)
 /**
   * @brief  退出临界区并恢复进入前的中断状态。
   *  
-  * @param  primask  Usart6_EnterCritical 的返回值
+  * @param[in] primask  Usart6_EnterCritical 的返回值
   *   
-  * @retval 无
   */
 static void Usart6_ExitCritical(uint32_t primask)
 {
@@ -141,9 +139,7 @@ static void Usart6_ExitCritical(uint32_t primask)
 /**
   * @brief  清零全部统计计数。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 static void Usart6_ClearStats(void)
 {
@@ -155,7 +151,6 @@ static void Usart6_ClearStats(void)
 /**
   * @brief  由 DMA 剩余计数反算本项目前写入位置。
   *  
-  * @param  无
   *   
   * @retval 已写入的字节位置，异常时按 0 处理
   */
@@ -183,7 +178,6 @@ static uint16_t Usart6_DmaWritePos(void)
 /**
   * @brief  把 DMA 缓冲区中新增的字节搬进软件 FIFO，处理回绕与溢出。
   *  
-  * @param  无
   *   
   * @retval 1 = 本次有新数据；0 = 无新数据
   */
@@ -237,9 +231,7 @@ static uint8_t Usart6_MoveNewData(void)
 /**
   * @brief  清标志并重新装载 DMA，使接收从缓冲区头部继续。
   *  
-  * @param  无
   *   
-  * @retval  无
   */
 static void Usart6_DmaRestart(void)
 {
@@ -264,9 +256,8 @@ static void Usart6_DmaRestart(void)
 /**
   * @brief  配置 USART6 循环 DMA 接收（IMU 专用）。
   *  
-  * @param  baudrate  波特率，传 0 使用默认值
+  * @param[in] baudrate  波特率，传 0 使用默认值
   *   
-  * @retval 无
   */
 void Usart6_Init(uint32_t baudrate)
 {
@@ -382,7 +373,6 @@ void Usart6_Init(uint32_t baudrate)
 /**
   * @brief  查询串口是否已完成初始化。
   *  
-  * @param  无
   *   
   * @retval 1 = 已就绪；0 = 未初始化
   */
@@ -394,9 +384,7 @@ uint8_t Usart6_IsReady(void)
 /**
   * @brief  关闭 USART6 的错误中断（FE/NE/ORE），保留 DMA 事件与 IDLE 中断。
   *  
-  * @param  无
   *   
-  * @retval 无
   *
   * @note   只清 CR3.EIE，不动 DMA 的 HT/TC/TE/DME/FE 事件中断，也不关 USART6 本身，
   *         因此 DMA 接收链路与 IDLE 断帧检测照常工作，只是不再因线路噪声/帧错
@@ -413,9 +401,7 @@ void Usart6_ErrorIrqDisable(void)
 /**
   * @brief  把 USART6 接收链路的全部中断关死（外设与 DMA 仍保持配置与运行）。
   *  
-  * @param  无
   *   
-  * @retval 无
   *
   * @note   依次关掉 IDLEIE、EIE、DMA 的 HT/TC/TE/DME/FE 事件中断，并在 NVIC 里
   *         屏蔽 USART6 与 DMA2_Stream1 两个向量。串口照旧接收、DMA 照旧搬数据，
@@ -438,9 +424,7 @@ void Usart6_RxIrqDisableAll(void)
 /**
   * @brief  只放开 DMA2_Stream1 的事件中断（HT/TC/TE/DME/FE），USART6 向量保持屏蔽。
   *  
-  * @param  无
   *   
-  * @retval 无
   *
   * @note   配合 Usart6_RxIrqDisableAll() 做二分：若只开这一路就复现 tick 丢失，
   *         说明风暴来自 DMA 事件（最可能是 TEIF 反复触发导致的重启循环）；
@@ -459,9 +443,7 @@ void Usart6_RxIrqEnableDmaOnly(void)
 /**
   * @brief  只放开 USART6 向量（IDLEIE + EIE），DMA 事件中断与向量保持屏蔽。
   *  
-  * @param  无
   *   
-  * @retval 无
   *
   * @note   与 Usart6_RxIrqEnableDmaOnly() 互补的二分实验。仅供 T024 使用。
   */
@@ -479,8 +461,8 @@ void Usart6_RxIrqEnableUsartOnly(void)
 /**
   * @brief  从软件 FIFO 取出接收数据，单次最多 USART6_READ_MAX 字节。
   *  
-  * @param  dst  接收缓冲区
-  * @param  cap  缓冲区容量
+  * @param[in,out] dst  接收缓冲区
+  * @param[in] cap  缓冲区容量
   *   
   * @retval 实际读出的字节数
   */
@@ -507,9 +489,8 @@ uint16_t Usart6_Read(uint8_t *dst, uint16_t cap)
 /**
   * @brief  读取实时统计（DMA 事件、错误与 FIFO 占用量）。
   *  
-  * @param  stats  输出结构，回填统计副本
+  * @param[out] stats  输出结构，回填统计副本
   *   
-  * @retval 无
   */
 void Usart6_GetStats(Usart6_Stats_t *stats)
 {
@@ -529,9 +510,7 @@ void Usart6_GetStats(Usart6_Stats_t *stats)
 /**
   * @brief  在临界区内清零统计。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void Usart6_ResetStats(void)
 {
@@ -545,7 +524,6 @@ void Usart6_ResetStats(void)
 /**
   * @brief  USART6 与 DMA2_Stream1 共用的中断处理：搬数据、清标志、必要时重启 DMA。
   *  
-  * @param  无
   *   
   * @retval 1 = 本次收到了新字节；0 = 无新数据
   */

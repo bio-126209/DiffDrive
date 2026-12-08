@@ -18,41 +18,42 @@
 
 /* --------------------------------- 对外可观测值 --------------------------------- */
 
-TaskHandle_t      g_app_gnss_task = NULL;
-volatile int32_t  g_app_gnss_create_ret = 0;
-volatile uint32_t g_app_gnss_bytes = 0U;
-volatile uint32_t g_app_gnss_sentences = 0U;
-volatile uint8_t  g_app_gnss_online = 0U;
-volatile uint32_t g_app_gnss_stack_min = 0U;
-volatile uint32_t g_app_gnss_pass_max_ms = 0U;
-volatile uint8_t  g_app_gnss_selftest = 0U;
-volatile uint32_t g_app_gnss_selftest_fail = 0U;
+TaskHandle_t      g_app_gnss_task = NULL;             /**< GNSS 接收任务句柄，NULL = 未创建 */
+volatile int32_t  g_app_gnss_create_ret = 0;          /**< xTaskCreate 返回值，pdPASS(1) = 创建成功 */
+volatile uint32_t g_app_gnss_bytes = 0U;              /**< 累计从 UART5 读出的字节数 */
+volatile uint32_t g_app_gnss_sentences = 0U;          /**< 累计校验通过并完成解析的 NMEA 句数 */
+volatile uint8_t  g_app_gnss_online = 0U;             /**< 1 = 过期窗口内收到过合法语句 */
+volatile uint32_t g_app_gnss_stack_min = 0U;          /**< 任务栈高水位（字节），越小越紧张 */
+volatile uint32_t g_app_gnss_pass_max_ms = 0U;        /**< 单轮读取+解析的最长耗时（ms），时序回归用 */
+volatile uint8_t  g_app_gnss_selftest = 0U;           /**< 解析器自测结果：1 = 通过，0 = 未跑或失败 */
+volatile uint32_t g_app_gnss_selftest_fail = 0U;      /**< 自测失败项位图，0 = 全部通过 */
 
 /* 定位状态镜像：s_pub 是 static，Keil Watch 需 \\app_Gnss\\s_pub 才能展开；
  * 这几个全局量让“有没有定位”可以直接在 Watch 里看，无需限定语法。 */
-volatile uint8_t  g_app_gnss_fix_valid = 0U;      /* 1=当前有有效解 */
-volatile uint8_t  g_app_gnss_fix_kind = 0U;       /* 0=无解 1=卫星解 2=推算 */
-volatile uint8_t  g_app_gnss_satellites = 0U;     /* GGA 参与定位的卫星数 */
-volatile uint16_t g_app_gnss_hdop_x100 = 0U;      /* HDOP×100，25.5 -> 2550 */
-volatile double   g_app_gnss_lat_deg = 0.0;       /* 十进制度，南纬为负 */
-volatile double   g_app_gnss_lon_deg = 0.0;       /* 十进制度，西经为负 */
-volatile float    g_app_gnss_alt_m = 0.0f;        /* 海拔（m），altitude_valid=0 时不可用 */
-volatile uint32_t g_app_gnss_rmc_ok = 0U;         /* RMC 状态 A 的累计句数 */
-volatile uint32_t g_app_gnss_rmc_invalid = 0U;    /* RMC 状态 V 的累计句数 */
-volatile uint32_t g_app_gnss_gga_ok = 0U;         /* GGA 质量>=1 的累计句数 */
-volatile uint32_t g_app_gnss_drop_checksum = 0U;  /* 校验失败句数，正常应恒 0 */
-volatile uint32_t g_app_gnss_position_age_ms = 0U;/* 距上次有效位置的时间 */
+volatile uint8_t  g_app_gnss_fix_valid = 0U;      /**< 1 = 当前有有效定位解 */
+volatile uint8_t  g_app_gnss_fix_kind = 0U;       /**< 0 = 无解，1 = 卫星解，2 = 推算 */
+volatile uint8_t  g_app_gnss_satellites = 0U;     /**< GGA 参与定位的卫星数（0~32） */
+volatile uint16_t g_app_gnss_hdop_x100 = 0U;      /**< HDOP×100，25.5 -> 2550 */
+volatile double   g_app_gnss_lat_deg = 0.0;       /**< 纬度（十进制度，南纬为负，-90~90） */
+volatile double   g_app_gnss_lon_deg = 0.0;       /**< 经度（十进制度，西经为负，-180~180） */
+volatile float    g_app_gnss_alt_m = 0.0f;        /**< 海拔（m）；altitude_valid=0 时不可用 */
+volatile uint32_t g_app_gnss_rmc_ok = 0U;         /**< RMC 状态 A 的累计句数 */
+volatile uint32_t g_app_gnss_rmc_invalid = 0U;    /**< RMC 状态 V 的累计句数 */
+volatile uint32_t g_app_gnss_gga_ok = 0U;         /**< GGA 质量>=1 的累计句数 */
+volatile uint32_t g_app_gnss_drop_checksum = 0U;  /**< 校验失败句数，正常应恒为 0 */
+volatile uint32_t g_app_gnss_position_age_ms = 0U;/**< 距上次有效位置的时间（ms），渐增即失锁 */
 
 /* 已发布的快照：单写（GNSS 任务）多读（Watch/后续显示与上传） */
-static App_Gnss_Snapshot_t s_pub;
+static App_Gnss_Snapshot_t s_pub;                  /**< 已发布快照，读写都在短临界区内整块拷贝 */
 /* 1=UART5 与解析器都已初始化。未初始化时不取 UART 统计：
  * 此时 CircleBuffer 尚未 Init（size=0），它的字段没有意义，直接给 0 更清楚。 */
-static uint8_t s_inited = 0U;
+static uint8_t s_inited = 0U;                      /**< 1 = UART5 与解析器已初始化，0 = 未初始化 */
 
 /**
-  * @brief  按当前时刻重建并发布快照
-  * @note   拷贝放在短临界区里，解析和浮点换算都在临界区之外完成。
-  */
+ * @brief 按当前时刻重建并发布一份 GNSS 快照。
+ *
+ * @note GNSS 任务上下文调用；解析与浮点换算在临界区外完成，区内只做整块拷贝。
+ */
 static void App_Gnss_Publish(void)
 {
     App_Gnss_Snapshot_t snap;
@@ -88,10 +89,13 @@ static void App_Gnss_Publish(void)
 }
 
 /**
-  * @brief  GNSS 接收任务：10 ms 阻塞等待，单轮最多读 APP_GNSS_PASS_BYTES_MAX 字节
-  * @note   不忙等、不通宵清 FIFO：读完一轮即发布快照并让出 CPU，
-  *         保证 PF9 基准任务的 10 ms 边沿不被这里拉长。
-  */
+ * @brief GNSS 接收任务：10 ms 阻塞等待，单轮最多读 APP_GNSS_PASS_BYTES_MAX 字节。
+ *
+ * @param[in]  pvParameters  未使用，固定传 NULL
+ * @return 无（任务不返回）
+ * @note 不忙等、不清空 FIFO：读完一轮即发布快照并让出 CPU，
+ *       保证 PF9 基准任务的 10 ms 边沿不被这里拉长。
+ */
 static void App_Gnss_Task(void *pvParameters)
 {
     uint8_t  chunk[APP_GNSS_READ_CHUNK];
@@ -137,9 +141,10 @@ static void App_Gnss_Task(void *pvParameters)
 }
 
 /**
-  * @brief  初始化：解析器 + UART5（9600/8N1，PD2 收脚，PC12 保留不发）
-  * @note   Uart5_Init 只在正常业务或阶段 13 被调用，不会在阶段 1~12 里偷偷开串口。
-  */
+ * @brief 初始化解析器与 UART5（9600/8N1，PD2 收脚，PC12 保留不发）。
+ *
+ * @note 调度器启动前调用；Uart5_Init 只在正常业务或阶段 13 执行，不会提前开串口。
+ */
 void App_Gnss_Init(void)
 {
     s_inited = 0U;
@@ -161,8 +166,11 @@ void App_Gnss_Init(void)
 }
 
 /**
-  * @brief  创建 GNSS 接收任务（失败由调用方按现有故障流程处理）
-  */
+ * @brief 创建 GNSS 接收任务。
+ *
+ * @return pdPASS 创建成功；pdFAIL 失败（失败由调用方按现有故障流程处理）
+ * @note 调度器启动后调用；返回值同时镜像到 g_app_gnss_create_ret 供 Watch 观察。
+ */
 BaseType_t App_Gnss_Create(void)
 {
     BaseType_t ret;
@@ -178,9 +186,11 @@ BaseType_t App_Gnss_Create(void)
 }
 
 /**
-  * @brief  取统一快照
-  * @note   未创建任务/未初始化时返回全零快照（online=0），调用方据此显示“未就绪”。
-  */
+ * @brief 取一份统一快照（含解析状态与 UART5 统计）。
+ *
+ * @param[out]  out  输出快照，不可为 NULL；有效性与年龄已按发布时刻算好
+ * @note 任意任务上下文可调用；未初始化/未建任务时返回全零快照（online=0）。
+ */
 void App_Gnss_GetSnapshot(App_Gnss_Snapshot_t *out)
 {
     if (out == NULL)
@@ -204,8 +214,12 @@ void App_Gnss_GetSnapshot(App_Gnss_Snapshot_t *out)
 }
 
 /**
-  * @brief  解析器自测：默认不自动运行，需要时把 APP_GNSS_SELFTEST_ENABLE 置 1
-  */
+ * @brief 运行解析器自测并记录失败位图。
+ *
+ * @return 1 = 自测全部通过；0 = 存在失败项
+ * @note 默认不自动运行，需要时把 APP_GNSS_SELFTEST_ENABLE 置 1；
+ *       结果同时写到 g_app_gnss_selftest / g_app_gnss_selftest_fail。
+ */
 uint8_t App_Gnss_SelfTest(void)
 {
     uint32_t fail_mask = 0U;

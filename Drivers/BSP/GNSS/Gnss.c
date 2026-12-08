@@ -28,58 +28,67 @@ typedef struct
     uint16_t    n;
 } Gnss_Field_t;
 
-static char     s_frame[GNSS_SENTENCE_MAX];     /* 当前帧缓冲，不含前导 '$' */
-static uint16_t s_len;
-static uint8_t  s_in_frame;
-static uint32_t s_seq;                          /* 写入期间的序号，读侧用它判一致 */
+static char     s_frame[GNSS_SENTENCE_MAX];     /**< 当前帧缓冲（不含前导 '$'），长度由 s_len 指示 */
+static uint16_t s_len;                          /**< s_frame 中已存字节数，0 ~ GNSS_SENTENCE_MAX-1 */
+static uint8_t  s_in_frame;                     /**< 1=已收到 '$' 正在攒帧；0=帧外 */
+static uint32_t s_seq;                          /**< 写入序号：Gnss_Feed 进出各加 1，奇数表示正在写 */
 
-static uint8_t  s_has_sentence;
-static uint8_t  s_has_position;
-static uint8_t  s_has_time;
+static uint8_t  s_has_sentence;                 /**< 1=至少收到过一条校验通过的语句 */
+static uint8_t  s_has_position;                 /**< 1=至少拿到过一次合法坐标 */
+static uint8_t  s_has_time;                     /**< 1=至少解析出过一次合法 UTC */
 
-static double   s_lat_deg;
-static double   s_lon_deg;
+static double   s_lat_deg;                      /**< 最近合法纬度（十进制度，南纬为负），-90~90 */
+static double   s_lon_deg;                      /**< 最近合法经度（十进制度，西经为负），-180~180 */
 
-static float    s_speed_mps;
-static float    s_course_deg;
-static float    s_hdop;
-static float    s_altitude_m;
+static float    s_speed_mps;                    /**< 最近地面速度（m/s），由节换算 */
+static float    s_course_deg;                   /**< 最近真航向（度），0~360 */
+static float    s_hdop;                         /**< 最近 HDOP，无量纲 */
+static float    s_altitude_m;                   /**< 最近海拔（m，相对大地水准面） */
 
-static Gnss_Utc_t  s_utc;
-static Gnss_Date_t s_date;
+static Gnss_Utc_t  s_utc;                       /**< 最近合法 UTC，valid=0 表示尚未收到 */
+static Gnss_Date_t s_date;                      /**< 最近合法日期，valid=0 表示尚未收到 */
 
-static uint8_t  s_fix_valid;
-static uint8_t  s_fix_kind;
-static uint8_t  s_quality;
-static uint8_t  s_rmc_status;
-static uint8_t  s_rmc_mode;
-static uint8_t  s_satellites;
-static uint8_t  s_hdop_valid;
-static uint8_t  s_altitude_valid;
-static uint8_t  s_speed_valid;
-static uint8_t  s_course_valid;
+static uint8_t  s_fix_valid;                    /**< 1=最近一次解析判为实时有效定位 */
+static uint8_t  s_fix_kind;                     /**< GNSS_FIX_xxx，最近一次判定的定位类别 */
+static uint8_t  s_quality;                      /**< GGA 原始质量因子 0~9，未收到为 0 */
+static uint8_t  s_rmc_status;                   /**< RMC 状态字符 'A'/'V'，未收到为 0 */
+static uint8_t  s_rmc_mode;                     /**< RMC 模式字符，未给出为 0 */
+static uint8_t  s_satellites;                   /**< GGA 参与解算卫星数 0~64 */
+static uint8_t  s_hdop_valid;                   /**< 1=s_hdop 可用 */
+static uint8_t  s_altitude_valid;               /**< 1=s_altitude_m 可用 */
+static uint8_t  s_speed_valid;                  /**< 1=s_speed_mps 可用 */
+static uint8_t  s_course_valid;                 /**< 1=s_course_deg 可用 */
 
-static uint32_t s_last_sentence_ms;
-static uint32_t s_last_position_ms;
-static uint32_t s_last_time_ms;
+static uint32_t s_last_sentence_ms;             /**< 最近一条校验通过语句的 now_ms（ms） */
+static uint32_t s_last_position_ms;             /**< 最近一次合法坐标的 now_ms（ms） */
+static uint32_t s_last_time_ms;                 /**< 最近一次合法 UTC 的 now_ms（ms） */
+
+/** 过期阈值（ms）：同时约束链路与定位新鲜度，0 会被归一为默认值 */
 static uint32_t s_stale_ms = GNSS_STALE_MS_DEFAULT;
 
-static Gnss_Stats_t s_stats;
+static Gnss_Stats_t s_stats;                    /**< 解析统计：Gnss_Feed 累加，Gnss_GetStats 读出 */
 
 /* ------------------------------- 基础字符/数值处理 ------------------------------- */
 
 /**
-  * @brief  是否为 ASCII 字母（NMEA talker 为两个字母）
-  */
+ * @brief 判断字符是否为 ASCII 字母。
+ *
+ * @param[in] c 待判定字符，任意 char 值
+ * @return 1 属于 A~Z 或 a~z；0 不属于
+ * @note 仅用于 NMEA talker 两个字母的合法性检查，不涉及扩展字符集
+ */
 static int Gnss_IsAlpha(char c)
 {
     return (((c >= 'A') && (c <= 'Z')) || ((c >= 'a') && (c <= 'z'))) ? 1 : 0;
 }
 
 /**
-  * @brief  十六进制字符转数值
-  * @retval 0~15，非法字符返回 -1
-  */
+ * @brief 将单个十六进制字符转换为数值。
+ *
+ * @param[in] c 待转换字符，取值 '0'~'9'、'A'~'F'、'a'~'f'
+ * @return 0~15 为对应数值；-1 表示非法字符
+ * @note 只认单字符，不跳空白，供 '*' 后两位校验和解析使用
+ */
 static int Gnss_HexVal(char c)
 {
     if ((c >= '0') && (c <= '9')) { return (int)(c - '0'); }
@@ -89,10 +98,15 @@ static int Gnss_HexVal(char c)
 }
 
 /**
-  * @brief  解析十进制数字串（可带前导 +/-、可带小数），长度受限且必须整段合法
-  * @note   不复用 strtod：避免把库里的浮点扫描器与 errno 机制带进固件，
-  *         同时保证 "12."、"+"、"" 这类串一律判非法而不是悄悄成 0。
-  */
+ * @brief 解析带可选符号与小数的十进制数字串。
+ *
+ * @param[in]  p   数字串起始地址，不要求以 '\0' 结尾
+ * @param[in]  n   数字串长度，须覆盖整个字段（含符号与小数点）
+ * @param[out] out 解析结果写出处，仅成功时被修改
+ * @return 1 整段合法；0 参数为空、长度为 0 或含非法字符
+ * @note 不复用 strtod，避免把浮点扫描器与 errno 带进固件；
+ *       "12."、单独的 "+"、空串一律判非法而不是悄悄成 0，取值范围由 double 决定。
+ */
 static uint8_t Gnss_ParseNumber(const char *p, uint16_t n, double *out)
 {
     uint16_t i = 0U;
@@ -136,14 +150,14 @@ static uint8_t Gnss_ParseNumber(const char *p, uint16_t n, double *out)
 }
 
 /**
- * @brief  按逗号切分 NMEA 语句体
+ * @brief 按逗号把 NMEA 语句体切成字段视图。
  *
- * @param[in]     body  语句体（'$' 之后、'*' 之前），就地写 '\0'
- * @param[in]     len  语句体长度
- * @param[out]     fields  字段输出数组
- * @param[in]     max_fields  数组容量
- *
- * @retval 实际字段数
+ * @param[in]  body       语句体起点（'$' 之后、'*' 之前），只读，不写 '\0'、不改内容
+ * @param[in]  len        语句体字节数
+ * @param[out] fields     字段数组，元素指向 body 内部，不复制内容
+ * @param[in]  max_fields fields 容量，超出即判失败
+ * @return 实际字段数（含空字段）；0 表示参数非法；0xFF 表示字段数超过 max_fields
+ * @note 连续逗号产生 n=0 的空字段，由调用方各自判可用性，不在此层吞掉
  */
 static uint8_t Gnss_Split(char *body, uint16_t len, Gnss_Field_t *fields, uint8_t max_fields)
 {
@@ -179,8 +193,14 @@ static uint8_t Gnss_Split(char *body, uint16_t len, Gnss_Field_t *fields, uint8_
 }
 
 /**
-  * @brief  hhmmss.sss -> Gnss_Utc_t
-  */
+ * @brief 把 hhmmss.sss 解析为 UTC 时分秒与毫秒。
+ *
+ * @param[in]  p   NMEA UTC 字段起点，格式 hhmmss[.sss]
+ * @param[in]  n   字段长度，至少 6 字节
+ * @param[out] out 解析结果，仅在返回 1 时 valid 置 1
+ * @return 1 合法；0 参数为空、长度不足、含非数字、小数段残缺或时分秒越界
+ * @note 秒允许取 60（闰秒）；毫秒只取小数点后前三位，多余位忽略
+ */
 static uint8_t Gnss_ParseUtc(const char *p, uint16_t n, Gnss_Utc_t *out)
 {
     uint16_t i;
@@ -240,8 +260,14 @@ static uint8_t Gnss_ParseUtc(const char *p, uint16_t n, Gnss_Utc_t *out)
 }
 
 /**
-  * @brief  ddmmyy -> Gnss_Date_t（年份按 2000+yy）
-  */
+ * @brief 把 ddmmyy 解析为日期，年份按 2000+yy 计算。
+ *
+ * @param[in]  p   NMEA 日期字段起点，长度必须正好 6
+ * @param[in]  n   字段长度，仅接受 6
+ * @param[out] out 解析结果，仅在返回 1 时 valid 置 1
+ * @return 1 合法；0 参数为空、长度不为 6、含非数字或日/月越界
+ * @note 只校验 1~31 与 1~12，不校验每月天数与闰年
+ */
 static uint8_t Gnss_ParseDate(const char *p, uint16_t n, Gnss_Date_t *out)
 {
     uint16_t i;
@@ -276,10 +302,15 @@ static uint8_t Gnss_ParseDate(const char *p, uint16_t n, Gnss_Date_t *out)
 }
 
 /**
-  * @brief  ddmm.mmmm / dddmm.mmmm + 半球 -> 十进制度（南纬/西经为负）
-  * @note   小数点前必须是 4 位（纬度）或 5 位（经度）；分必须 < 60；
-  *         纬度上限 90、经度上限 180，端点只允许 0 分。
-  */
+ * @brief 把 ddmm.mmmm/dddmm.mmmm 加半球字母转换为十进制度。
+ *
+ * @param[in]  coord   坐标字段，度分格式，纬度 4 位整数部分、经度 5 位
+ * @param[in]  hemi    半球字段，单字符 N/S/E/W，大小写均可
+ * @param[in]  is_lat  1 按纬度解析；0 按经度解析
+ * @param[out] out_deg 十进制度，南纬/西经为负，仅成功时写出
+ * @return 1 合法；0 参数为空、位数不符、分值不小于 60、超 90/180 上限或半球与类型不匹配
+ * @note 端点（90/180）只允许 0 分；内部用 Gnss_ParseNumber，不引入浮点库
+ */
 static uint8_t Gnss_ParseCoord(const Gnss_Field_t *coord, const Gnss_Field_t *hemi,
                                uint8_t is_lat, double *out_deg)
 {
@@ -357,10 +388,17 @@ static uint8_t Gnss_ParseCoord(const Gnss_Field_t *coord, const Gnss_Field_t *he
 /* ---------------------------------- 语句处理 ---------------------------------- */
 
 /**
-  * @brief  RMC：主定位/地面速度/真航向/UTC/日期
-  * @note   字段序：id,UTC,status,lat,uLat,lon,uLon,spd,cog,date[,mv,mvE,mode,navStatus]
-  *         前 10 段为必需，其后的磁偏角与模式可缺省（不同 NMEA 版本长度不同）。
-  */
+ * @brief 解析 RMC 语句，更新定位、速度、航向、UTC 与日期。
+ *
+ * @param[in] fields 已切分的字段数组，字段序见下方 @note
+ * @param[in] nf     字段数量，少于 10 段整句丢弃
+ * @param[in] now_ms 调用方时基（ms），写入各 last_* 时间戳
+ * @note 字段序：id,UTC,status,lat,uLat,lon,uLon,spd,cog,date[,mv,mvE,mode,navStatus]；
+ *       前 10 段必需，其后的磁偏角与模式可缺省；status 非 A/V 直接丢弃；
+ *       V 状态或 mode 为 N/E/M 时清实时定位标志、记 fix_kind 并累计 rmc_invalid，
+ *       不再解析速度与航向；坐标非法时保留历史坐标但仍判非实时；
+ *       速度/航向字段为空表示不可用，不按 0 处理。
+ */
 static void Gnss_ParseRmc(Gnss_Field_t *fields, uint8_t nf, uint32_t now_ms)
 {
     Gnss_Utc_t  utc;
@@ -456,10 +494,15 @@ static void Gnss_ParseRmc(Gnss_Field_t *fields, uint8_t nf, uint32_t now_ms)
 }
 
 /**
-  * @brief  GGA：定位质量/卫星数/HDOP/海拔/UTC
-  * @note   字段序：id,UTC,lat,uLat,lon,uLon,quality,numSv,HDOP,alt,uAlt,sep,uSep,...
-  *         坐标只作交叉校验不作为位置来源（位置统一由 RMC 提供，避免同秒两句互相覆盖）。
-  */
+ * @brief 解析 GGA 语句，更新定位质量、卫星数、HDOP、海拔与 UTC。
+ *
+ * @param[in] fields 已切分的字段数组，字段序见下方 @note
+ * @param[in] nf     字段数量，少于 10 段整句丢弃
+ * @param[in] now_ms 调用方时基（ms），写入最近 UTC 时间戳
+ * @note 字段序：id,UTC,lat,uLat,lon,uLon,quality,numSv,HDOP,alt,uAlt,sep,uSep,...；
+ *       坐标只作交叉校验，不作为位置来源（位置统一由 RMC 提供，避免同秒两句互相覆盖）；
+ *       质量因子缺失或超 0~9 即整句判废；0/6/8 视为无解或推算，不计入 gga_ok。
+ */
 static void Gnss_ParseGga(Gnss_Field_t *fields, uint8_t nf, uint32_t now_ms)
 {
     Gnss_Utc_t utc;
@@ -533,8 +576,13 @@ static void Gnss_ParseGga(Gnss_Field_t *fields, uint8_t nf, uint32_t now_ms)
 }
 
 /**
-  * @brief  一帧（已去掉 '$'，含 "*CS"）的完整处理
-  */
+ * @brief 校验并分发一帧完整语句。
+ *
+ * @param[in] flen   帧长度，不含前导 '$'，含结尾 "*CS"
+ * @param[in] now_ms 调用方时基（ms），透传给语句解析函数
+ * @note 先定位 '*' 并校验其位置（必须恰好占帧尾 3 字节），再异或求校验和；
+ *       通过后按 talker 后三位分发 RMC/GGA，未知类型只累计 drop_unknown。
+ */
 static void Gnss_ProcessFrame(uint16_t flen, uint32_t now_ms)
 {
     const char  *star;
@@ -617,8 +665,11 @@ static void Gnss_ProcessFrame(uint16_t flen, uint32_t now_ms)
 /* ----------------------------------- 对外接口 ----------------------------------- */
 
 /**
-  * @brief  清空解析状态（保留过期阈值与统计，统计清零见 Gnss_Init）
-  */
+ * @brief 清空解析状态与快照字段。
+ *
+ * @note 保留过期阈值 s_stale_ms 与统计 s_stats，统计清零见 Gnss_Init；
+ *       不关中断，调用方需保证此时没有 Gnss_Feed 在跑。
+ */
 void Gnss_Reset(void)
 {
     s_len = 0U;
@@ -651,8 +702,10 @@ void Gnss_Reset(void)
 }
 
 /**
-  * @brief  初始化：清状态与统计，恢复默认过期阈值
-  */
+ * @brief 初始化解析器：清状态、清统计并恢复默认过期阈值。
+ *
+ * @note 上电后调用一次；会把 s_stale_ms 重置为 GNSS_STALE_MS_DEFAULT。
+ */
 void Gnss_Init(void)
 {
     Gnss_Reset();
@@ -661,9 +714,14 @@ void Gnss_Init(void)
 }
 
 /**
-  * @brief  喂入一段字节流（可任意切分，也可一次送多句）
-  * @param  now_ms 调用方时基（ms），用于新鲜度判定；本层不读系统时钟
-  */
+ * @brief 喂入一段字节流，内部完成找帧、校验与解析。
+ *
+ * @param[in] data   字节流起始地址，允许任意切分边界
+ * @param[in] len    字节数，0 表示空调用
+ * @param[in] now_ms 调用方时基（ms），用于新鲜度判定，本层不读系统时钟
+ * @note 可一次送多句；缓冲存满 GNSS_SENTENCE_MAX-1 字节后再收字节即判超长，
+ *       整帧丢弃并等待下一个 '$'；写入期间 s_seq 为奇数，读侧据此重试；不可重入。
+ */
 void Gnss_Feed(const uint8_t *data, uint16_t len, uint32_t now_ms)
 {
     uint16_t i;
@@ -740,10 +798,14 @@ void Gnss_Feed(const uint8_t *data, uint16_t len, uint32_t now_ms)
 }
 
 /**
-  * @brief  取统一快照
-  * @param  now_ms 调用方时基（ms）
-  * @retval 1=快照一致且已填好
-  */
+ * @brief 取一份一致的解析快照，并计算新鲜度与有效性。
+ *
+ * @param[out] out    快照输出，函数内先整体清零再逐字段填充
+ * @param[in]  now_ms 调用方时基（ms），用于计算各 *_age_ms
+ * @return 1 快照一致且已填好；0 out 为空或连续 4 次重试仍撞上写入
+ * @note 用 s_seq 奇偶与前后比对做无锁重试；无历史数据时 age 为 0xFFFFFFFF；
+ *       未定位时速度/航向强制置无效，从未拿到坐标时不返回伪造的 0,0。
+ */
 uint8_t Gnss_GetSnapshot(Gnss_Snapshot_t *out, uint32_t now_ms)
 {
     uint8_t  tries;
@@ -827,8 +889,11 @@ uint8_t Gnss_GetSnapshot(Gnss_Snapshot_t *out, uint32_t now_ms)
 }
 
 /**
-  * @brief  取解析统计
-  */
+ * @brief 读取解析统计计数器副本。
+ *
+ * @param[out] out 统计输出，out 为空时直接返回
+ * @note 结构体整体赋值非原子，可能取到写入过程中的瞬时值，仅供观察与排障。
+ */
 void Gnss_GetStats(Gnss_Stats_t *out)
 {
     if (out == NULL)
@@ -839,13 +904,21 @@ void Gnss_GetStats(Gnss_Stats_t *out)
 }
 
 /**
-  * @brief  设置过期阈值（默认 1 Hz 输出时 3000 ms）
-  */
+ * @brief 设置定位与链路的过期阈值。
+ *
+ * @param[in] stale_ms 过期阈值（ms），传 0 时恢复 GNSS_STALE_MS_DEFAULT
+ * @note 同一阈值同时用于 rx_age_ms 与 position_age_ms 的判定。
+ */
 void Gnss_SetStaleMs(uint32_t stale_ms)
 {
     s_stale_ms = (stale_ms == 0U) ? GNSS_STALE_MS_DEFAULT : stale_ms;
 }
 
+/**
+ * @brief 读取当前过期阈值。
+ *
+ * @return 过期阈值（ms），默认 GNSS_STALE_MS_DEFAULT
+ */
 uint32_t Gnss_GetStaleMs(void)
 {
     return s_stale_ms;
@@ -858,8 +931,14 @@ uint32_t Gnss_GetStaleMs(void)
 #define GNSS_ST_TOL_DEG_C   1e-3
 
 /**
-  * @brief  两个 double 的绝对差是否在容差内
-  */
+ * @brief 判断两个 double 的绝对差是否在容差内。
+ *
+ * @param[in] a   被测值
+ * @param[in] b   参考值
+ * @param[in] tol 允许的绝对误差，须非负
+ * @return 1 差值不超过 tol；0 超出容差
+ * @note 仅自测使用，不处理 NaN/Inf。
+ */
 static uint8_t Gnss_CloseTo(double a, double b, double tol)
 {
     double d = a - b;
@@ -871,23 +950,16 @@ static uint8_t Gnss_CloseTo(double a, double b, double tol)
 }
 
 /**
-  * @brief  解析器自测（默认不自动运行，由 APP_GNSS_SELFTEST_ENABLE 或调试入口调用）
-  * @note   用例位定义：
-  *         0: 整句 RMC，坐标/速度/航向/状态
-  *         1: 同一句按 3 字节切片，验证分包
-  *         2: GGA 与 RMC 粘连同一缓冲，验证连续多句
-  *         3: 校验和错误，统计+1 且不污染已有定位
-  *         4: RMC 状态 V 且坐标字段为空，不得出现 0,0 的“有效”位置
-  *         5: GGA 质量 0，定位判为无效
-  *         6: 200 字节超长语句，丢弃后仍能同步到下一句
-  *         7: GN talker（多系统）同样被接受
-  *         8: 南纬/西经符号
-  *         9: 超过过期阈值后定位失效、位置转历史态
-  *         10: RMC 模式 E（推算）不得当作实时卫星定位
-  *         11: 半帧后补全，验证跨调用拼接
-  * @param  fail_mask 失败用例位图
-  * @retval 1=全部通过
-  */
+ * @brief 运行解析器自测用例集。
+ *
+ * @param[out] fail_mask 失败用例位图，bit n 对应用例 n；允许传 NULL
+ * @return 1 全部用例通过；0 存在失败用例
+ * @note 默认不自动运行，由 APP_GNSS_SELFTEST_ENABLE 或调试入口调用；会改写全局解析状态，
+ *       结束时复位并恢复默认过期阈值，勿与 Gnss_Feed 并发调用。用例位定义：
+ *       0 整句 RMC；1 同一句按 3 字节切片；2 GGA 与 RMC 连续两句；
+ *       3 校验和错误；4 V 状态且坐标为空；5 GGA 质量 0；6 200 字节超长语句；
+ *       7 GN talker；8 南纬/西经；9 超阈值转历史态；10 模式 E 推算；11 半帧后补全。
+ */
 uint8_t Gnss_SelfTest(uint32_t *fail_mask)
 {
     static const char rmc_full[] =

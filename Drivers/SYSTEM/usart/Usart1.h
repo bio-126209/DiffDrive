@@ -41,29 +41,99 @@
 #define USART1_RTOS_LOG_LOCK 1
 #endif
 
-void    Usart1_Init(uint32_t baudrate);      /* baudrate = 0 时回落到 USART1_BAUDRATE */
+/**
+ * @brief  初始化 USART1 的 GPIO 与串口参数（8N1）。
+ *
+ * @param[in]  baudrate  波特率，单位 bit/s；传 0 时回落到 USART1_BAUDRATE
+ * @note   会打开 GPIOA 与 USART1 时钟；PA9/PA10 需 P10 跳线帽接通 CH340C。
+ */
+void    Usart1_Init(uint32_t baudrate);
 
-/* 创建日志互斥量：调度器启动前调用一次即可，重复调用无副作用；
- * USART1_RTOS_LOG_LOCK = 0 时是空函数 */
+/**
+ * @brief  创建日志行互斥量，供 printf 整行互斥使用。
+ *
+ * @note   调度器启动前后都可调用，重复调用无副作用；创建失败时退化为不加锁直发。
+ *         USART1_RTOS_LOG_LOCK = 0 时是空函数。
+ */
 void     Usart1_LockInit(void);
-/* 取锁等待超时的累计次数：长时间增长说明有 printf 缺少 '\n'（锁没机会释放） */
+/**
+ * @brief  读取取锁等待超时的累计次数。
+ *
+ * @return 累计超时次数，单位次；长时间增长说明有 printf 缺少 '\n'，锁没机会释放
+ */
 uint32_t Usart1_GetLockTimeouts(void);
+/**
+ * @brief  向调试串口发送一个字节。
+ *
+ * @param[in]  byte  待发送字节，取值 0x00..0xFF
+ * @note   阻塞等 TXE，单字节约 87 us@115200；printf 内部逐字节调用，不取日志锁。
+ */
 void    Usart1_SendByte(uint8_t byte);
-void    Usart1_SendBuf(const uint8_t *buf, uint16_t len);
-void    Usart1_SendString(const char *str);
-uint8_t Usart1_ReceiveByte(uint8_t *byte);   /* 非阻塞：1 = 取到，0 = 暂无数据 */
-uint8_t Usart1_ReceiveByteWait(void);        /* 阻塞：死等一个字节（勿在中断里调用） */
-void    Usart1_Flush(void);                  /* 等最后一位真正移出（TC=1） */
 
-/* 回显控制：1 = fgetc/ReadLine 把收到的字符回显回去（\r 自动补 \n） */
+/**
+ * @brief  向调试串口发送一段连续字节。
+ *
+ * @param[in]  buf  数据首址，NULL 或 len 为 0 时直接返回
+ * @param[in]  len  字节数，0 表示不发送
+ * @note   整段发送期间持有日志锁，取锁最多等 500 ms；调用方不得在中断里长时间等待。
+ */
+void    Usart1_SendBuf(const uint8_t *buf, uint16_t len);
+/**
+ * @brief  发送以 '\0' 结尾的字符串。
+ *
+ * @param[in]  str  字符串首址，NULL 时直接返回
+ * @note   整串持有日志锁，取锁最多等 500 ms。
+ */
+void    Usart1_SendString(const char *str);
+/**
+ * @brief  非阻塞读取一个字节。
+ *
+ * @param[out]  byte  读到时回填字节
+ * @return 1 = 读到数据；0 = 暂无数据或 byte 为 NULL
+ */
+uint8_t Usart1_ReceiveByte(uint8_t *byte);
+/**
+ * @brief  阻塞等待并读取一个字节。
+ *
+ * @return 读到的字节，取值 0x00..0xFF
+ * @note   死等 RXNE，无数据就停在这里，勿在中断里调用。
+ */
+uint8_t Usart1_ReceiveByteWait(void);
+/**
+ * @brief  等待最后一个字节真正移位完成（TC = 1）。
+ *
+ * @note   复位、掉电或切换下载前调用，避免末字符被截断。
+ */
+void    Usart1_Flush(void);
+
+/**
+ * @brief  设置是否回显收到的字符。
+ *
+ * @param[in]  enable  1 = fgetc/ReadLine 把收到的字符回显回去（'\r' 自动补 '\n'）；0 = 关闭
+ */
 void    Usart1_SetEcho(uint8_t enable);
+/**
+ * @brief  查询当前回显开关。
+ *
+ * @return 1 = 回显打开；0 = 关闭
+ */
 uint8_t Usart1_GetEcho(void);
 
-/* 丢弃当前已收到/正在到达的字符（scanf 解析失败后清残留用，约 5 ms 忙等） */
+/**
+ * @brief  丢弃接收缓冲中已到与在途的字符。
+ *
+ * @note   scanf 解析失败后清残留用，忙等约 5 ms（200000 次空转），勿在时序敏感处调用。
+ */
 void    Usart1_Drain(void);
 
-/* 阻塞读一整行：自带回显、退格（0x08/0x7F）、\r 或 \n 结束（回显 CRLF）
- * 返回实际字符数（不含 '\0'）；buf 不足时多余字符丢弃 */
+/**
+ * @brief  阻塞读一整行到缓冲区，自带回显与退格处理。
+ *
+ * @param[out]  buf   接收缓冲区，写入以 '\0' 结尾的行
+ * @param[in]   size  缓冲区容量（含结尾 '\0'）；0 或 buf 为 NULL 时返回 0
+ * @return 实际写入的字符数（不含 '\0'）
+ * @note   遇 '\r' 或 '\n' 结束并回显 CRLF；buf 不足时多余字符丢弃。
+ */
 uint16_t Usart1_ReadLine(char *buf, uint16_t size);
 
 #endif /* __USART1_H */

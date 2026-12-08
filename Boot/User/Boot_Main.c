@@ -91,15 +91,16 @@
  * 留出余量后再整理日志，避免安装过程中撞到“槽满触发整扇区擦除”的长时间闭锁。 */
 #define BOOT_META_SLOTS_NEEDED    8U
 
-static uint8_t s_boot_dwt_ready = 0U;  /* DWT 是否可用：1 = CYCCNT 正在计数，Boot_DelayMs 走硬件周期；0 = 回退到空转 */
+static uint8_t s_boot_dwt_ready = 0U;  /**< DWT 是否可用：1 = CYCCNT 正在计数，Boot_DelayMs 走硬件周期；0 = 回退到空转 */
 
 /**
-  * @brief  上电第一步：把会让电机或外设动起来的 6 个引脚按安全态配好
-  * @note   顺序刻意是“先写电平、再配成输出”，避免配置瞬间出现高电平毛刺。
-  *         STBY 低 = 驱动芯片硬关断，IN1/IN2 低 = 方向锁死，
-  *         PWM 低 = 无占空比，SPI_CS 高 = 从设备不选中。
-  *         本函数只在启动最前面调用一次，之后每轮由 Boot_MotorSafeOff() 复钉。
-  */
+ * @brief  上电第一步：把会驱动电机/外设的 6 个引脚配成安全电平输出。
+ *
+ * @note   顺序刻意是“先写电平、再配成输出”，避免配置瞬间出现高电平毛刺。
+ *         STBY 低 = 驱动芯片硬关断，IN1/IN2 低 = 方向锁死，
+ *         PWM 低 = 无占空比，SPI_CS 高 = 从设备不选中。
+ *         本函数只在启动最前面调用一次，之后每轮由 Boot_MotorSafeOff() 复钉。
+ */
 static void Boot_SafeGpio_Init(void)
 {
     GPIO_InitTypeDef gpio;  /* 本函数复用的 GPIO 配置结构，每个安全脚只改 Pin 后重新 GPIO_Init */
@@ -141,10 +142,11 @@ static void Boot_SafeGpio_Init(void)
 }
 
 /**
-  * @brief  再次把两路电机钉到 SafeOff
-  * @note   安装、等待、维护期间每轮都调一次：成本是几条 GPIO 写，换来的是
-  *         “任何异常分支都不会让电机转起来”。Boot 从不把 STBY 拉高。
-  */
+ * @brief  再次把 B/C 两路电机钉到 SafeOff（STBY 拉低）。
+ *
+ * @note   安装、等待、维护期间每轮都调一次：成本是几条 GPIO 写，换来的是
+ *         “任何异常分支都不会让电机转起来”。Boot 从不把 STBY 拉高。
+ */
 static void Boot_MotorSafeOff(void)
 {
     GPIO_ResetBits(BOOT_MOTOR_STBY_PORT, BOOT_MOTOR_STBY_PIN);
@@ -155,10 +157,11 @@ static void Boot_MotorSafeOff(void)
 }
 
 /**
-  * @brief  KEY0 上拉输入初始化：Boot 阶段唯一的人工干预入口
-  * @note   上拉输入、低电平有效。启动时按住 = 停在 Boot 不跳 APP，
-  *         维护态按下 = 手动重试安装。引脚见 BOOT_KEY_PORT / BOOT_KEY0_PIN。
-  */
+ * @brief  初始化 KEY0（PE4）为上拉输入，作为 Boot 阶段唯一人工入口。
+ *
+ * @note   上拉输入、低电平有效。启动时按住 = 停在 Boot 不跳 APP，
+ *         维护态按下 = 手动重试安装。引脚见 BOOT_KEY_PORT / BOOT_KEY0_PIN。
+ */
 static void Boot_KeyInput_Init(void)
 {
     GPIO_InitTypeDef gpio;  /* KEY0 输入脚配置结构（上拉输入，按下读回低电平） */
@@ -174,11 +177,12 @@ static void Boot_KeyInput_Init(void)
 }
 
 /**
-  * @brief  KEY0 当前是否被按下
-  * @retval 1 = 按下（读回低电平），0 = 松开
-  * @note   不做消抖：只用于启动判断和维护态轮询，
-  *         抖动最多让判断晚一两个 50 ms 轮询周期，不影响结果。
-  */
+ * @brief  判断 KEY0 当前是否被按下。
+ *
+ * @return 1 按下（读回低电平）；0 松开。
+ * @note   不做消抖：只用于启动判断和维护态轮询，
+ *         抖动最多让判断晚一两个 50 ms 轮询周期，不影响结果。
+ */
 static uint8_t Boot_Key0_IsDown(void)
 {
     if (GPIO_ReadInputDataBit(BOOT_KEY_PORT, BOOT_KEY0_PIN) == Bit_RESET)
@@ -189,12 +193,13 @@ static uint8_t Boot_Key0_IsDown(void)
 }
 
 /**
-  * @brief  初始化 DWT 周期计数器，为 Boot_DelayMs() 提供硬件计时
-  * @note   只开 TRCENA 和 CYCCNTENA，不开中断、不占用 SysTick，
-  *         因此不与 APP 的 SysTick/FreeRTOS 抢节拍。
-  *         若计数打不开（个别调试器会关 TRCENA），s_boot_dwt_ready 保持 0，
-  *         延时自动退化成空转，功能不受影响。
-  */
+ * @brief  启动 DWT 周期计数器，为 Boot_DelayMs() 提供硬件计时。
+ *
+ * @note   只开 TRCENA 和 CYCCNTENA，不开中断、不占用 SysTick，
+ *         因此不与 APP 的 SysTick/FreeRTOS 抢节拍。
+ *         若计数打不开（个别调试器会关 TRCENA），s_boot_dwt_ready 保持 0，
+ *         延时自动退化成空转，功能不受影响。
+ */
 static void Boot_Timing_Init(void)
 {
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
@@ -207,12 +212,13 @@ static void Boot_Timing_Init(void)
 }
 
 /**
-  * @brief  毫秒级忙等
-  * @param  ms 需要等待的毫秒数，0 表示立即返回
-  * @note   DWT 可用时用 CYCCNT 的无符号差等待，不依赖任何中断；
-  *         不可用时按 SystemCoreClock 折算成 volatile 空循环。
-  *         仅用于轮询间隔与串口输出节流，不追求精确定时。
-  */
+ * @brief  毫秒级忙等。
+ *
+ * @param[in]  ms  需要等待的毫秒数，0 表示立即返回。
+ * @note   DWT 可用时用 CYCCNT 的无符号差等待，不依赖任何中断；
+ *         不可用时按 SystemCoreClock 折算成 volatile 空循环。
+ *         仅用于轮询间隔与串口输出节流，不追求精确定时。
+ */
 static void Boot_DelayMs(uint32_t ms)
 {
     if (s_boot_dwt_ready != 0U)
@@ -235,11 +241,11 @@ static void Boot_DelayMs(uint32_t ms)
 }
 
 /**
- * @brief  Boot 串口日志出口
+ * @brief  Boot 串口日志出口：注册给 Boot_Iap，按统一前缀打印一行。
  *
- * @param[in]  text  以 '\0' 结尾的文本
- *
- * @retval 无
+ * @param[in]  text  以 '\0' 结尾的文本，不要求自带换行。
+ * @note   实际输出走 USART1（printf 经 MicroLIB 的 fputc 重定向）；
+ *         内部补 "引导程序：" 前缀与 CRLF，text 为 NULL 时静默忽略。
  */
 static void Boot_Log(const char *text)
 {
@@ -250,11 +256,9 @@ static void Boot_Log(const char *text)
 }
 
 /**
- * @brief  以十六进制打印 32 字节 SHA-256 摘要
+ * @brief  以十六进制打印 32 字节 SHA-256 摘要。
  *
- * @param[in]  sha  32 字节摘要
- *
- * @retval 无
+ * @param[in]  sha  32 字节摘要缓冲。
  * @note   不换行；调用者负责补 "\r\n"，便于与后续内容拼在一行。
  */
 static void Boot_PrintSha(const uint8_t sha[32])
@@ -269,10 +273,12 @@ static void Boot_PrintSha(const uint8_t sha[32])
 }
 
 /**
-  * @brief  打印当前元数据，便于串口判读“这次为什么装/为什么不装”
-  * @param  st  Iap_Meta_Load 的返回码
-  * @param  m   记录（st != OK 时不打印内容）
-  */
+ * @brief  打印当前元数据，便于串口判读“这次为什么装/为什么不装”。
+ *
+ * @param[in]  st  Iap_Meta_Load 的返回码。
+ * @param[in]  m   元数据记录；st != OK 或 m 为 NULL 时只打印失败码。
+ * @note   st 无效时打印“按兼容路径：只校验向量”，随后由调用方走兼容分支。
+ */
 static void Boot_PrintMeta(Iap_Meta_Status_t st, const Iap_Meta_Record_t *m)
 {
     if ((st != IAP_META_OK) || (m == 0))
@@ -294,12 +300,13 @@ static void Boot_PrintMeta(Iap_Meta_Status_t st, const Iap_Meta_Record_t *m)
 }
 
 /**
-  * @brief  跳转前的收尾：让中断与外设全部静止，并把向量表基址切到 APP
-  * @note   顺序有讲究：先关全局中断，再停 SysTick、关串口，
-  *         然后对 8 组 NVIC 逐个 ICER/ICPR 清使能与挂起位、清 PENDSV/PENDST，
-  *         最后写 SCB->VTOR = IAP_APP_START，并用 DSB/ISB 保证对后续取指生效。
-  *         漏任一步，APP 都可能带着旧挂起中断起来、或按旧向量表取中断入口。
-  */
+ * @brief  跳转前收尾：让中断与外设全部静止，并把向量表基址切到 APP。
+ *
+ * @note   顺序有讲究：先关全局中断，再停 SysTick、关串口，
+ *         然后对 8 组 NVIC 逐个 ICER/ICPR 清使能与挂起位、清 PENDSV/PENDST，
+ *         最后写 SCB->VTOR = IAP_APP_START，并用 DSB/ISB 保证对后续取指生效。
+ *         漏任一步，APP 都可能带着旧挂起中断起来、或按旧向量表取中断入口。
+ */
 static void Boot_PrepareJump(void)
 {
     uint32_t i;  /* NVIC 使能/挂起寄存器组下标，F407 共 8 组 32 位 ICER/ICPR */
@@ -331,13 +338,14 @@ extern void Boot_JumpToApp(uint32_t app_sp, uint32_t app_reset);
 static void Boot_Maintenance(Iap_Meta_Record_t *meta, const char *why);
 
 /**
-  * @brief  校验运行区镜像并跳转
-  * @param  meta      元数据；NULL 表示兼容路径（只校验向量表）
-  * @param  check_sha 1 = 连同 SHA-256 复核
-  * @param  reason    失败时输出原因（静态字符串）
-  * @retval 0 = 未跳转（校验失败或 KEY0 按住），1 不会返回
-  * @note   成功后不返回：本函数以跳转结束
-  */
+ * @brief  校验运行区镜像并跳转 APP。
+ *
+ * @param[in]  meta       元数据；NULL 表示兼容路径（只校验向量表）。
+ * @param[in]  check_sha  1 = 连同 SHA-256 复核；0 = 只核向量与长度。
+ * @param[out] reason     失败原因（静态字符串），可为 NULL。
+ * @return 0 未跳转（校验失败 / KEY0 按住 / 跳板意外返回）；跳转成功不返回。
+ * @note   成功后不返回：本函数以 Boot_JumpToApp() 结束。
+ */
 static uint8_t Boot_TryStartApp(const Iap_Meta_Record_t *meta, uint8_t check_sha, const char **reason)
 {
     uint32_t app_sp;
@@ -386,11 +394,12 @@ static uint8_t Boot_TryStartApp(const Iap_Meta_Record_t *meta, uint8_t check_sha
 }
 
 /**
-  * @brief  维护状态：禁止跳转、电机 SafeOff 常驻、按键可手动重试安装
-  * @param  meta 元数据（可为 NULL），成功装完会用最新内容
-  * @param  why  进入维护的原因
-  * @note   死循环，不返回
-  */
+ * @brief  维护状态：禁止跳转、电机 SafeOff 常驻、按键可手动重试安装。
+ *
+ * @param[in,out]  meta  元数据，可为 NULL；成功安装后会写入最新内容。
+ * @param[in]      why   进入维护的原因（静态字符串）。
+ * @note   死循环，不返回；每 5 s 打一行心跳，KEY0 按下沿触发一次重试安装。
+ */
 static void Boot_Maintenance(Iap_Meta_Record_t *meta, const char *why)
 {
     uint8_t              was_down = Boot_Key0_IsDown();
@@ -458,10 +467,12 @@ static void Boot_Maintenance(Iap_Meta_Record_t *meta, const char *why)
 }
 
 /**
-  * @brief  升级流程：校验候选 → 安装 → 复核 → 启动
-  * @param  meta 当前元数据（会被安装过程更新）
-  * @note   返回只发生在“KEY0 按住要求停在 Boot”这一种情况
-  */
+ * @brief  升级流程：校验候选 → 安装 → 复核启动，失败进维护。
+ *
+ * @param[in,out]  meta  当前元数据，安装过程会就地更新 state/progress。
+ * @note   返回只发生在“KEY0 按住要求停在 Boot”这一种情况；
+ *         安装全程电机保持 SafeOff，候选被拒时降级为只核向量启动旧镜像。
+ */
 static void Boot_RunUpgrade(Iap_Meta_Record_t *meta)
 {
     const char       *reason = "未校验";
@@ -538,16 +549,17 @@ static void Boot_RunUpgrade(Iap_Meta_Record_t *meta)
 }
 
 /**
-  * @brief  Boot 入口：安全态 → 读元数据 → 分流到安装 / 启动 / 维护
-  * @retval 正常路径不返回（跳 APP 或进维护死循环）
-  * @note   分流规则：
-  *         - 元数据无效 → 兼容路径，只校验向量表就跳（老固件没有元数据也能起来）
-  *         - PENDING / INSTALLING / FAILED → Boot_RunUpgrade()，续装或新装
-  *         - MAINT → 直接进维护态，不再尝试跳转
-  *         - REJECTED / INSTALLED → 校验运行区后启动，失败落维护态
-  *         末尾的死循环只服务“KEY0 按住停在 Boot”这一种情况。
-  *         任何分支在跳转前都不放开电机，全程保持 SafeOff。
-  */
+ * @brief  Boot 入口：安全态 → 读元数据 → 分流到安装 / 启动 / 维护。
+ *
+ * @return 0 = 未跳转退出（KEY0 按住或校验失败后的返回）；跳 APP、进维护态均不返回。
+ * @note   分流规则：
+ *         - 元数据无效 → 兼容路径，只校验向量表就跳（老固件没有元数据也能起来）
+ *         - PENDING / INSTALLING / FAILED → Boot_RunUpgrade()，续装或新装
+ *         - MAINT → 直接进维护态，不再尝试跳转
+ *         - REJECTED / INSTALLED → 校验运行区后启动，失败落维护态
+ *         末尾的死循环只服务“KEY0 按住停在 Boot”这一种情况。
+ *         任何分支在跳转前都不放开电机，全程保持 SafeOff。
+ */
 int main(void)
 {
     Iap_Meta_Record_t meta;

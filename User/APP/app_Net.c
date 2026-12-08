@@ -137,79 +137,127 @@ enum
 };
 
 /* 可观察量（Watch 里直接看，不必停 CPU） ------------------------------------*/
+/** 网络任务句柄；创建成功后由 App_Net_Create 写入，Watch 里可见 */
 TaskHandle_t           g_app_net_task      = NULL;
+/** 联网状态机当前状态（APP_NET_STATE_*：OFF/WAIT_WIFI_CFG/WAIT_BROKER_CFG/PROBING/JOINING/MQTT_CONNECTING/MQTT_SUBSCRIBING/READY/BACKOFF/NEED_RESET） */
 volatile uint8_t       g_app_net_state     = (uint8_t)APP_NET_STATE_OFF;
+/** 当前 AT 步骤号（NET_STEP_*，0..11），步骤机与日志共用 */
 volatile uint8_t       g_app_net_step      = 0U;
+/** 最近取得的 IPv4 地址（网络字节序）；0 = 尚未取得 */
 volatile uint32_t      g_app_net_ip        = 0U;
+/** 1 = Wi-Fi 已加入（以 AT+CWJAP 的 OK 为准）；0 = 未加入 */
 volatile uint8_t       g_app_net_wifi_ok   = 0U;
+/** 1 = MQTT 已连接（以 AT+MQTTCONN 的 OK 为准）；0 = 未连接 */
 volatile uint8_t       g_app_net_mqtt_ok   = 0U;
+/** 累计收到的下行 MQTT 消息条数（16 位回绕后仍在 u32 内累加，仅统计用） */
 volatile uint32_t      g_app_net_rx_msgs   = 0U;
+/** 累计成功发布（等到的 +MQTTPUB:OK）条数 */
 volatile uint32_t      g_app_net_tx_ok     = 0U;
+/** 累计命令超时次数（含 RAW 半途超时） */
 volatile uint32_t      g_app_net_timeouts  = 0U;
+/** 网络任务栈历史最小剩余（words），由 Net_UpdateStack 周期刷新 */
 volatile uint16_t      g_app_net_stack_min = 0U;
 
 /* 私有变量 ------------------------------------------------------------------*/
+/** 1 = App_Net_Start 已完成初始化（入口幂等保护） */
 static uint8_t  s_inited      = 0U;
+/** 当前步骤（NET_STEP_*）；失败重试与退避后从这里续跑，不从 AT 重来 */
 static uint8_t  s_step        = (uint8_t)NET_STEP_PROBE;
+/** 当前步骤已失败重试次数（0..APP_NET_RETRY_MAX，超过即进入退避） */
 static uint8_t  s_retry       = 0U;
+/** 1 = 已成功订阅 APP_NET_MQTT_SUB_TOPIC；0 = 未订阅 */
 static uint8_t  s_sub_ok      = 0U;
+/** 1 = 配置非法（SSID/Broker 为空或含 CR/LF），停在等待配置状态不硬连 */
 static uint8_t  s_cfg_error   = 0U;
+/** 当前退避秒数（1..30，指数增长），连接成功或重新启动流程时清零 */
 static uint8_t  s_backoff_s   = 0U;
+/** 1 = 发布事务进行中（等 '>' 或等 PUB OK），期间不插入其它 AT 命令 */
 static uint8_t  s_pub_active  = 0U;
+/** 1 = 发布槽里已有待发数据；最后置位，代表「数据已就绪、长度已定」 */
 static volatile uint8_t s_pub_pending = 0U;
+/** 待发数据字节数（<= APP_NET_PUB_PAYLOAD_MAX），s_pub_pending 置位前写入 */
 static uint16_t s_pub_len     = 0U;
 
+/** 当前 AT 事务的开始时刻（tick），Net_CheckTimeout 用它判超时 */
 static TickType_t s_txn_start    = 0U;
+/** 退避起点（tick）；退避未到期前 Net_CheckBackoff 不发命令 */
 static TickType_t s_backoff_tick = 0U;
 
+/** 命令事务成功标志：AT 层置 1，Net_HandleResult 取走后清 0 */
 static volatile uint8_t s_txn_ok        = 0U;
+/** 命令事务失败标志（ERROR/FAIL/RAW 半途失败）：AT 层置 1，任务取走后清 0 */
 static volatile uint8_t s_txn_fail      = 0U;
+/** READY URC 到达标志（模块重启后重新就绪） */
 static volatile uint8_t s_evt_ready     = 0U;
+/** Wi-Fi 掉线 URC 到达标志，由 Net_HandleEvents 折算成恢复动作 */
 static volatile uint8_t s_evt_wifi_down = 0U;
+/** MQTT 掉线 URC 到达标志，由 Net_HandleEvents 折算成恢复动作 */
 static volatile uint8_t s_evt_mqtt_down = 0U;
 
 /* 待恢复原因：掉线事件可能在旧事务（发布/命令）进行中到达，
    此时不能立刻发命令（会插进等 '>' 的 RAW 事务里），先记下来，
    等 AT 层空闲后再走恢复流程，避免事件被直接丢掉导致永久卡在 READY。 */
+/** 1 = Wi-Fi 待恢复（掉线在事务进行中到达时先记下，空闲后再走恢复流程） */
 static uint8_t s_recover_wifi = 0U;
+/** 1 = MQTT 待恢复（同上，只重连 MQTT、不重新入网） */
 static uint8_t s_recover_mqtt = 0U;
 
 /* 延迟重试：超时后若 AT 层还处在迟到应答隔离窗口内，立刻重发会让旧应答
    顶掉新事务，所以先把重试挂起，等窗口过期（Net_ServiceRetry）再发。 */
+/** 1 = 有一步被挂起，等迟到应答隔离窗口过期后再重发 */
 static uint8_t    s_retry_pending = 0U;
+/** 挂起重试的记录时刻（tick），供 Net_ServiceRetry 判窗口是否已过 */
 static TickType_t s_retry_tick    = 0U;
 
 /* 连接状态时间戳：记录 Wi-Fi / MQTT 最近一次"状态变化"的时刻（连上或掉线都算）。
    用途一：AT+CWJAP / AT+MQTTCONN 期间模块会先补一条 DISCONNECT（切换旧连接的
    尾巴），窗口内的这条 URC 不能触发立即重连，否则自激成"连上→断开→再连"。
    用途二：窗口过后若发现真的没连上，再发起一次恢复，保证不会永久卡住。 */
+/** Wi-Fi 状态最近一次变化的时刻（tick），NET_SETTLE_MS 抖动窗口的起点 */
 static uint32_t s_wifi_state_tick = 0U;
+/** MQTT 状态最近一次变化的时刻（tick），NET_SETTLE_MS 抖动窗口的起点 */
 static uint32_t s_mqtt_state_tick = 0U;
 
+/** 累计成功完成的 AT 命令条数（日志用） */
 static uint32_t s_cmds_ok      = 0U;
+/** 累计失败的 AT 命令条数（日志用） */
 static uint32_t s_cmds_fail    = 0U;
+/** 累计 Wi-Fi 掉线次数 */
 static uint32_t s_wifi_downs   = 0U;
+/** 累计 MQTT 掉线次数 */
 static uint32_t s_mqtt_downs   = 0U;
+/** 累计发起的重连流程次数 */
 static uint32_t s_reconnects   = 0U;
+/** 累计收到的下行字节数 */
 static uint32_t s_rx_bytes     = 0U;
+/** 累计发送失败次数（Net_Tx 返回值小于请求长度） */
 static uint32_t s_tx_fail      = 0U;
+/** 发布槽被占用而丢弃的提交次数（返回 BUSY） */
 static uint32_t s_tx_busy_drop = 0U;
+/** 网络任务主循环累计圈数（判断任务是否在跑） */
 static uint32_t s_loop_count   = 0U;
 
 /* 发布槽：调用者写入，网络任务取走；s_pub_pending 最后置位代表"数据已就绪" */
+/** 发布槽主题缓冲（APP_NET_PUB_TOPIC_MAX 字节，含结尾 '\0'），调用者提交时拷入 */
 static char     s_pub_topic[APP_NET_PUB_TOPIC_MAX];
+/** 发布槽载荷缓冲（APP_NET_PUB_PAYLOAD_MAX 字节），原始字节不做文本转换 */
 static uint8_t  s_pub_data[APP_NET_PUB_PAYLOAD_MAX];
 
 /* 最近一条下行消息（调试/后续业务扩展用，不参与协议） */
+/** 最近一条下行消息的主题（APP_NET_PUB_TOPIC_MAX 字节），超出截断 */
 static char     s_last_topic[APP_NET_PUB_TOPIC_MAX];
+/** 最近一条下行消息的载荷（APP_NET_PUB_PAYLOAD_MAX 字节），超出截断 */
 static uint8_t  s_last_msg[APP_NET_PUB_PAYLOAD_MAX];
+/** 最近一条下行消息的有效载荷长度（byte，0..APP_NET_PUB_PAYLOAD_MAX） */
 static uint16_t s_last_msg_len = 0U;
 
 #if (APP_NET_LOG_ENABLE != 0)
-static char s_log_line[256];      /* 周期状态日志/诊断行专用 */
+/** 周期状态日志/诊断行缓冲（256 byte），只在网络任务内使用 */
+static char s_log_line[256];
 #endif
 /* 里程碑日志专用缓冲：与 APP_NET_LOG_ENABLE 无关，
    否则关掉周期日志时这些 snprintf 会指向未声明的缓冲，直接编译不过。 */
+/** 里程碑（状态跃迁）日志行缓冲（256 byte），与 APP_NET_LOG_ENABLE 无关 */
 static char s_msg_line[256];
 
 /* 私有函数声明 --------------------------------------------------------------*/
@@ -245,12 +293,12 @@ static uint16_t Net_Tx(const uint8_t *data, uint16_t len);
 /* 小工具                                                                     */
 /* ========================================================================== */
 /**
-  * @brief  检查字符串是否含有会破坏 AT 语法的字符（回车、换行、引号、反斜杠）。
-  *  
-  * @param  text  待检查的字符串，可为 NULL
-  *   
-  * @retval  1 = 含非法字符；0 = 合法
-  */
+ * @brief 检查字符串是否含会破坏 AT 语法的字符。
+ *
+ * @param[in] text 以 '\0' 结尾的字符串，不可为 NULL
+ * @return 1=含 '\r' 或 '\n'；0=合法
+ * @note 只由网络任务在拼 AT 命令前调用，避免 SSID/主题把命令行截断。
+ */
 static uint8_t Net_HasIllegal(const char *text)
 {
     while (*text != '\0')
@@ -264,12 +312,12 @@ static uint8_t Net_HasIllegal(const char *text)
     return 0U;
 }
 /**
-  * @brief  从 AT 应答文本里解析出 IPv4 地址。
-  *  
-  * @param  text  包含点分十进制地址的文本
-  *   
-  * @retval  解析到的地址（主机字节序）；0 表示未找到
-  */
+ * @brief 从 AT 应答文本中解析点分十进制 IPv4。
+ *
+ * @param[in] text 含点分十进制地址的文本，不可为 NULL
+ * @return 解析到的地址（主机字节序）；0=未找到或格式非法
+ * @note 只认四段 0..255 且段间必须是 '.'，任一段越界立即返回 0。
+ */
 static uint32_t Net_ParseIpv4(const char *text)
 {
     uint32_t ip = 0U;
@@ -303,14 +351,13 @@ static uint32_t Net_ParseIpv4(const char *text)
     return ip;
 }
 /**
-  * @brief  把 32 位地址转成点分十进制文本。
-  *  
-  * @param  ip  待转换的地址
-  * @param  out  输出缓冲
-  * @param  cap  输出缓冲容量
-  *   
-  * @retval  无
-  */
+ * @brief 把 32 位地址转成点分十进制文本。
+ *
+ * @param[in] ip 地址（网络字节序）；0 表示无地址，输出 "-"
+ * @param[out] out 输出缓冲
+ * @param[in] cap out 的字节容量（>=2 才写）
+ * @note out 为 NULL 或 cap<2 时不写任何字节；写入内容保证以 '\0' 结尾。
+ */
 static void Net_IpToStr(uint32_t ip, char *out, uint32_t cap)
 {
     if (out == NULL)
@@ -331,12 +378,11 @@ static void Net_IpToStr(uint32_t ip, char *out, uint32_t cap)
                    (unsigned int)((ip >> 8) & 0xFFU), (unsigned int)(ip & 0xFFU));
 }
 /**
-  * @brief  客户端 ID：配置为空时用 MCU 96 位唯一 ID 的低 32 位拼一个稳定 ID。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 取 MQTT 客户端 ID。
+ *
+ * @return 配置里的 ID；配置为空时返回由 MCU 96 位唯一 ID 低 32 位拼出的静态 "dshXXXXXXXX"
+ * @note 返回静态存储，首次调用才生成；只在网络任务里使用。
+ */
 static const char *Net_ClientId(void)
 {
     static char s_cid[24];
@@ -353,24 +399,23 @@ static const char *Net_ClientId(void)
     return s_cid;
 }
 /**
-  * @brief  把数据交给 AT 层发送（作为 ESP01S 的发送回调）。
-  *  
-  * @param  data  待发送数据
-  * @param  len  字节数
-  *   
-  * @retval  实际交给串口的字节数
-  */
-/**
-  * @brief  单调递增的毫秒计数（取自 FreeRTOS tick），交给 AT 层给隔离窗口设上限。
-  *  
-  * @param  无
-  *   
-  * @retval 毫秒数；约 49.7 天回绕，只用于短窗口的差值比较
-  */
+ * @brief 单调递增的毫秒计数，供 AT 层给迟到应答隔离窗口设上限。
+ *
+ * @return 毫秒数（tick × portTICK_PERIOD_MS）
+ * @note 约 49.7 天回绕，只用于短窗口的差值比较；任务与中断上下文均可调用。
+ */
 static uint32_t Net_NowMs(void)
 {
     return (uint32_t)xTaskGetTickCount() * (uint32_t)portTICK_PERIOD_MS;
 }
+/**
+ * @brief 把数据交给 AT 层发送（ESP01S 的发送回调）。
+ *
+ * @param[in] data 待发送字节，不可为 NULL
+ * @param[in] len 字节数（0 时直接返回 0）
+ * @return 实际交给串口发送缓冲的字节数；小于 len 表示缓冲满，剩余需重发
+ * @note 只写 Usart3 发送缓冲、不阻塞等待；任务上下文调用。
+ */
 static uint16_t Net_Tx(const uint8_t *data, uint16_t len)
 {
     return Usart3_Write(data, len);
@@ -380,12 +425,11 @@ static uint16_t Net_Tx(const uint8_t *data, uint16_t len)
 /* 日志                                                                       */
 /* ========================================================================== */
 /**
-  * @brief  输出限频状态日志（有界拼串后一次写出，避免多任务日志交错）。
-  *  
-  * @param  force  非 0 = 忽略限频立即输出；0 = 到周期才输出
-  *   
-  * @retval  无
-  */
+ * @brief 输出限频状态日志。
+ *
+ * @param[in] force 非 0=忽略限频立即输出；0=到周期或状态变化才输出
+ * @note 有界拼串后一次写出，避免多任务日志交错；APP_NET_LOG_ENABLE=0 时函数体编译为空。
+ */
 static void Net_Log(uint8_t force)
 {
 #if (APP_NET_LOG_ENABLE != 0)
@@ -416,12 +460,11 @@ static void Net_Log(uint8_t force)
 #endif
 }
 /**
-  * @brief  立即输出一行里程碑日志（不限频），用于"连上了/断了"这类关键时刻。
-  *  
-  * @param  text  已经格式化好的整行文本，含结尾 \r\n
-  *   
-  * @retval  无
-  */
+ * @brief 立即输出一行里程碑日志（不限频）。
+ *
+ * @param[in] text 已格式化好的整行文本，含结尾 \r\n，可为 NULL（空操作）
+ * @note 连上/断开/就绪这类关键时刻专用，不受 APP_NET_LOG_ENABLE 控制。
+ */
 static void Net_PrintLine(const char *text)
 {
     /* 里程碑日志（连上/断开/就绪）不受 APP_NET_LOG_ENABLE 控制：
@@ -434,12 +477,11 @@ static void Net_PrintLine(const char *text)
     App_Log_Raw(text);
 }
 /**
-  * @brief  输出一行串口诊断日志（NET_DIAG_PERIOD_MS 限频），用于区分“字节没到”与“收到但不认”。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 输出一行串口/解析统计诊断。
+ *
+ * @note 用于区分「字节根本没到 MCU」与「收到了但解析不认」；每 5000 ms 最多一行
+ *       （NET_DIAG_PERIOD_MS）；APP_NET_LOG_ENABLE=0 时函数体编译为空。
+ */
 static void Net_LogDiag(void)
 {
 #if (APP_NET_LOG_ENABLE != 0)
@@ -481,14 +523,13 @@ static void Net_LogDiag(void)
 /* URC / 下行数据                                                             */
 /* ========================================================================== */
 /**
-  * @brief  保存最近一条下行消息并更新接收统计。
-  *  
-  * @param  topic  消息主题
-  * @param  payload  消息内容
-  * @param  len  内容长度
-  *   
-  * @retval  无
-  */
+ * @brief 保存最近一条下行消息并更新接收统计。
+ *
+ * @param[in] topic 消息主题，可为 NULL（按空串处理）
+ * @param[in] payload 消息内容，不可为 NULL（len>0 时逐字节拷贝）
+ * @param[in] len 内容长度（byte），超过 APP_NET_PUB_PAYLOAD_MAX 时截断
+ * @note AT 层回调上下文调用，只做有界拷贝与计数、不阻塞；末尾强制打一条状态日志。
+ */
 static void Net_OnSubRecv(const char *topic, const uint8_t *payload, uint16_t len)
 {
     uint32_t i;
@@ -521,12 +562,12 @@ static void Net_OnSubRecv(const char *topic, const uint8_t *payload, uint16_t le
     Net_Log(1U);
 }
 /**
-  * @brief  记录无法归类的应答行，便于排查模块版本差异。
-  *  
-  * @param  line  原始应答行
-  *   
-  * @retval  无
-  */
+ * @brief 从无法归类的应答行里补捞 +CIPSTA:ip: 地址。
+ *
+ * @param[in] line 原始应答行，可为 NULL
+ * @note 只处理含 +CIPSTA:ip:"..." 的行；地址变化才打印。模块版本差异导致
+ *       AT+CIPSTA? 归不了类时，靠这里兜住 IP。
+ */
 static void Net_OnUnknownLine(const char *line)
 {
     const char *p;
@@ -558,15 +599,15 @@ static void Net_OnUnknownLine(const char *line)
     }
 }
 /**
-  * @brief  AT 层事件回调：把 URC 与事务结果转成任务侧标志与计数。
-  *  
-  * @param  evt  事件类型
-  * @param  topic  事件附带的主题文本，可为 NULL
-  * @param  payload  事件附带的数据，可为 NULL
-  * @param  len  数据长度
-  *   
-  * @retval  无
-  */
+ * @brief AT 层事件回调：把 URC 与事务结果转成任务侧标志与计数。
+ *
+ * @param[in] evt 事件类型（Esp01s_Event_t）
+ * @param[in] topic 事件附带主题；UNKNOWN 时整行文本放在这里，可为 NULL
+ * @param[in] payload 事件附带数据，可为 NULL
+ * @param[in] len 数据长度（byte）
+ * @note 在 AT 层（串口中断/解析上下文）调用，只置标志与做有界拷贝，不阻塞、不申请内存；
+ *       业务处理一律留给网络任务，避免中断里长时间占用。
+ */
 static void Net_OnEspEvent(Esp01s_Event_t evt, const char *topic, const uint8_t *payload, uint16_t len)
 {
     switch (evt)
@@ -610,12 +651,11 @@ static void Net_OnEspEvent(Esp01s_Event_t evt, const char *topic, const uint8_t 
 /* 步骤机                                                                     */
 /* ========================================================================== */
 /**
-  * @brief  判断当前状态是否属于“连接流程进行中或已就绪”，用于决定掉线后是否自动重连。
-  *  
-  * @param  无
-  *   
-  * @retval  1 = 处于连接流程或已就绪；0 = 关闭/等待配置/需复位。
-  */
+ * @brief 判断当前状态是否处于连接流程中或已就绪。
+ *
+ * @return 1=探测/入网/MQTT 建连/订阅/READY/退避中；0=关闭、等待配置或需复位
+ * @note 用于决定掉线 URC 是否触发自动重连；只读 g_app_net_state。
+ */
 static uint8_t Net_Active(void)
 {
     uint8_t st = g_app_net_state;
@@ -632,12 +672,12 @@ static uint8_t Net_Active(void)
     return 0U;
 }
 /**
-  * @brief  按 s_step 发一条命令，并把 g_app_net_state 设成对应的"进行中"状态。
-  *  
-  * @param  无
-  *   
-  * @retval  1 已发出；0 参数非法或模块需要复位（调用方不得重试）。
-  */
+ * @brief 按 s_step 发一条 AT 命令并更新进行中状态。
+ *
+ * @return 1=已发出；0=未发出（参数非法、需复位或需挂起重试，调用方不得重试）
+ * @note 同一时刻只允许一条命令在途；迟到应答窗口内返回 0 并置 s_retry_pending，
+ *       由 Net_ServiceRetry 在窗口过期后重发。
+ */
 static uint8_t Net_SendStep(void)
 {
     uint8_t sent = 0U;
@@ -765,12 +805,10 @@ static uint8_t Net_SendStep(void)
     return 1U;
 }
 /**
-  * @brief  进入 READY 状态：置位就绪标志并打印连接摘要。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 进入 READY 状态：置位就绪标志并打印连接摘要。
+ *
+ * @note 同时清零重试计数、退避秒数、挂起重试与待恢复标记。
+ */
 static void Net_GoReady(void)
 {
     char        ipbuf[16];
@@ -788,12 +826,11 @@ static void Net_GoReady(void)
     Net_Log(1U);
 }
 /**
-  * @brief  一条命令有了结果：推进流程，或者重试/退避。
-  *  
-  * @param  ok
-  *   
-  * @retval  无
-  */
+ * @brief 一条命令有了结果：推进流程，或重试/退避。
+ *
+ * @param[in] ok 1=该步成功；0=失败（GMR/CIPSTA/MQTTCLEAN/MQTTCONNCFG 的失败被容忍）
+ * @note 成功时按 s_step 推进并立刻发下一条；失败时同一步重试或进入退避。
+ */
 static void Net_StepDone(uint8_t ok)
 {
     uint8_t tolerate = 0U;
@@ -891,12 +928,11 @@ static void Net_StepDone(uint8_t ok)
     (void)Net_SendStep();
 }
 /**
-  * @brief  一条命令失败后的处理：同一步重试，超过上限就进入退避并重置流程。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 一步失败后的处理：同一步重试，超上限就进入退避。
+ *
+ * @note 重试上限 APP_NET_RETRY_MAX；退避秒数从 BACKOFF_MIN_S(1 s) 起翻倍，
+ *       夹在 BACKOFF_MAX_S(30 s)；隔离窗口未过时只挂起重试，由 Net_ServiceRetry 补发。
+ */
 static void Net_RetryOrBackoff(void)
 {
     s_cmds_fail++;
@@ -932,15 +968,11 @@ static void Net_RetryOrBackoff(void)
     Net_Log(1U);
 }
 /**
-  * @brief  处理被挂起的重试：隔离窗口过期后再把当前步骤重发一次。
-  *  
-  * 窗口未过期、或 AT 层仍有事务在途时保持挂起，下一拍再看；
-  * 这样既不会让旧应答污染新事务，也不会永久丢掉这次重试。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 处理被挂起的重试：隔离窗口过期后重发当前步骤。
+ *
+ * @note 窗口未过期、或 AT 层仍有事务在途时保持挂起，下一拍再看：既不让旧应答
+ *       污染新事务，也不永久丢掉这次重试。已进退避/关闭/等配置/需复位则丢弃。
+ */
 static void Net_ServiceRetry(void)
 {
     if (s_retry_pending == 0U)
@@ -971,12 +1003,11 @@ static void Net_ServiceRetry(void)
     (void)Net_SendStep();
 }
 /**
-  * @brief  检查退避是否到期；到期就从第一步重新开始连接流程。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 退避到期就从第一步重新开始连接流程。
+ *
+ * @note Wi-Fi 仍在时只重来 MQTT 三连（先降级 mqtt_ok、从 CLEAN 步骤起步），
+ *       否则从 PROBE 重来；s_reconnects 自增。
+ */
 static void Net_CheckBackoff(void)
 {
     TickType_t now;
@@ -1016,12 +1047,11 @@ static void Net_CheckBackoff(void)
 /* 事务 / 事件 / 超时                                                         */
 /* ========================================================================== */
 /**
-  * @brief  检查在途事务是否超时：普通命令、入网、MQTT 连接与发布分别计时。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 检查在途事务是否超时：普通命令、入网、MQTT 连接与发布分别计时。
+ *
+ * @note 发布走 APP_NET_PUB_TIMEOUT_MS，入网走 APP_NET_JOIN_TIMEOUT_MS，
+ *       其余按普通命令超时；只置失败标记，由 Net_HandleResult 统一收尾。
+ */
 static void Net_CheckTimeout(void)
 {
     TickType_t now;
@@ -1059,12 +1089,11 @@ static void Net_CheckTimeout(void)
     s_txn_fail = 1U;   /* 交给 Net_HandleResult 统一处理：退避/重试/需复位 */
 }
 /**
-  * @brief  消费 AT 层结果标志：发布事务交由发布流程，其余按步骤推进或重试/退避。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 消费 AT 层结果标志：发布事务交由发布流程，其余按步骤推进或重试。
+ *
+ * @note 两个标志取走后立即清 0；NEED_RESET 一律转需复位态并作废在途发布。
+ *       发布失败会降级 mqtt_ok，逼恢复流程真发 AT+MQTTCONN 重建。
+ */
 static void Net_HandleResult(void)
 {
     uint8_t ok;
@@ -1117,12 +1146,10 @@ static void Net_HandleResult(void)
     Net_StepDone(ok);
 }
 /**
-  * @brief  在 AT 层空闲时执行挂起的恢复（Wi-Fi 优先于 MQTT）。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 在 AT 层空闲时执行挂起的恢复（Wi-Fi 优先于 MQTT）。
+ *
+ * @note 旧事务未结束就直接返回；Wi-Fi 恢复会把 MQTT 一起重建，故同时清掉 mqtt 请求。
+ */
 static void Net_BeginRecover(void)
 {
     if (Esp01s_IsBusy() != 0U)
@@ -1153,12 +1180,11 @@ static void Net_BeginRecover(void)
     }
 }
 /**
-  * @brief  处理 URC 带来的状态变化：模块重启、Wi-Fi 掉线、MQTT 掉线。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 处理 URC 带来的状态变化：模块重启、Wi-Fi 掉线、MQTT 掉线。
+ *
+ * @note 掉线不立即重连：先用 NET_SETTLE_MS 抖动窗口滤掉 AT+CWJAP 的过程量，
+ *       窗口过后仍没连上才置 s_recover_* 并交给 Net_BeginRecover。
+ */
 static void Net_HandleEvents(void)
 {
     if (s_evt_ready != 0U)
@@ -1280,12 +1306,11 @@ static void Net_HandleEvents(void)
     }
 }
 /**
-  * @brief  把提交到发布槽的数据按 RAW 事务发出。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 把提交到发布槽的数据按 RAW 事务发出。
+ *
+ * @note 非 READY、无待发数据或 AT 层忙都直接返回；BeginPubRaw 失败则清挂起、
+ *       计 s_tx_fail，NEED_RESET 时转需复位态。
+ */
 static void Net_ServicePublish(void)
 {
     if (g_app_net_state != (uint8_t)APP_NET_STATE_READY)
@@ -1315,12 +1340,10 @@ static void Net_ServicePublish(void)
     s_txn_start  = xTaskGetTickCount();
 }
 /**
-  * @brief  统计循环次数并周期性更新任务栈高水位（每 64 轮一次）。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 统计循环次数并周期性更新任务栈高水位（每 64 轮一次）。
+ *
+ * @note 每 64 轮取一次 uxTaskGetStackHighWaterMark，避免把周期都花在统计上。
+ */
 static void Net_UpdateStack(void)
 {
     s_loop_count++;
@@ -1334,12 +1357,10 @@ static void Net_UpdateStack(void)
 /* 任务                                                                       */
 /* ========================================================================== */
 /**
-  * @brief  连接流程第一步的前置检查（串口就绪、配置非空），不满足就停在对应等待态。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 连接流程入口：串口就绪与配置检查通过后才发第一步命令。
+ *
+ * @note 串口未就绪、SSID/Broker 未配置时停在对应等待态并不发命令。
+ */
 static void Net_Start(void)
 {
     if (Usart3_IsReady() == 0U)
@@ -1362,12 +1383,12 @@ static void Net_Start(void)
     (void)Net_SendStep();
 }
 /**
-  * @brief  网络任务主循环：读串口、喂解析器、推进状态机、输出日志。
-  *  
-  * @param  pvParameters  FreeRTOS 传入的任务参数，未使用
-  *   
-  * @retval  无（任务不返回）
-  */
+ * @brief 网络任务主循环：读串口、喂解析器、推进状态机、输出日志。
+ *
+ * @param[in] pvParameters FreeRTOS 传入的任务参数，未使用
+ * @return 无（死循环，不返回）
+ * @note 串口中断按字节 notify 唤醒；单圈顺序固定：超时→结果→挂起重试→URC→发布→退避。
+ */
 static void Net_Task(void *pvParameters)
 {
     uint8_t  rx[APP_NET_READ_CHUNK];
@@ -1407,12 +1428,11 @@ static void Net_Task(void *pvParameters)
 /* 对外接口                                                                   */
 /* ========================================================================== */
 /**
-  * @brief  在调度器启动前初始化 USART3 与 AT 层；串口未就绪返回 0。
-  *  
-  * @param  无
-  *   
-  * @retval  1 = 初始化成功（APP_NET_ENABLE=0 时也返回 1）；0 = USART3 未就绪。
-  */
+ * @brief 在调度器启动前初始化 USART3 与 AT 层。
+ *
+ * @return 1=初始化成功（APP_NET_ENABLE=0 时也返回 1）；0=USART3 未就绪
+ * @note 重复调用幂等；把 Net_NowMs 注册为 AT 层时基，给隔离窗口设上界。
+ */
 uint8_t App_Net_Init(void)
 {
 #if (APP_NET_ENABLE != 0)
@@ -1439,12 +1459,11 @@ uint8_t App_Net_Init(void)
 #endif
 }
 /**
-  * @brief  创建网络任务；未初始化或创建失败返回 pdFAIL。
-  *  
-  * @param  无
-  *   
-  * @retval  pdPASS = 创建成功；pdFAIL = 未初始化或创建失败。
-  */
+ * @brief 创建网络任务。
+ *
+ * @return pdPASS=创建成功（APP_NET_ENABLE=0 时亦返回 pdPASS）；pdFAIL=未初始化或创建失败
+ * @note 失败时把 g_app_net_task 清回 NULL，避免中断侧通知野句柄。
+ */
 BaseType_t App_Net_Create(void)
 {
 #if (APP_NET_ENABLE != 0)
@@ -1467,12 +1486,10 @@ BaseType_t App_Net_Create(void)
 #endif
 }
 /**
-  * @brief  在中断里唤醒网络任务；任务尚未创建时什么也不做。
-  *  
-  * @param  无
-  *   
-  * @retval  无
-  */
+ * @brief 在中断里唤醒网络任务。
+ *
+ * @note 由 USART3 接收中断调用，任务未创建时什么也不做；在 ISR 上下文安全。
+ */
 void App_Net_IsrNotify(void)
 {
     if (g_app_net_task != NULL)
@@ -1483,14 +1500,14 @@ void App_Net_IsrNotify(void)
     }
 }
 /**
-  * @brief  从任意任务提交一条发布请求（单槽、非阻塞、不自动重放）。
-  *  
-  * @param  topic  主题，为 NULL 或空串时回落到 APP_NET_MQTT_PUB_TOPIC
-  * @param  payload  负载数据
-  * @param  len  负载长度
-  *   
-  * @retval  APP_NET_PUB_OK 表示已排队；BUSY / NOT_READY / TOO_LONG / PARAM 表示未接收
-  */
+ * @brief 从任意任务提交一条发布请求（单槽、非阻塞、不自动重放）。
+ *
+ * @param[in] topic 主题，为 NULL 或空串时回落到 APP_NET_MQTT_PUB_TOPIC
+ * @param[in] payload 负载数据，len 为 0 时可为 NULL
+ * @param[in] len 负载长度（byte），上限 APP_NET_PUB_PAYLOAD_MAX（384）
+ * @return APP_NET_PUB_OK=已排队；BUSY/NOT_READY/TOO_LONG/PARAM=未接收
+ * @note 先写数据后置 s_pub_pending，网络任务侧读到的总是完整一帧；不得在中断里调用。
+ */
 App_Net_PubResult_t App_Net_Publish(const char *topic, const uint8_t *payload, uint16_t len)
 {
     uint16_t tlen;
@@ -1546,12 +1563,11 @@ App_Net_PubResult_t App_Net_Publish(const char *topic, const uint8_t *payload, u
     return APP_NET_PUB_OK;
 }
 /**
-  * @brief  取网络状态快照。
-  *  
-  * @param  snap  输出结构，回填快照
-  *   
-  * @retval  无
-  */
+ * @brief 取网络状态快照。
+ *
+ * @param[out] snap 输出结构，回填全部字段；NULL 时为空操作
+ * @note 短临界区整块拷出，避免拼出「旧状态 + 新计数」；临界区里不解析、不格式化。
+ */
 void App_Net_GetSnapshot(App_Net_Snapshot_t *snap)
 {
     if (snap == NULL)
@@ -1590,15 +1606,14 @@ void App_Net_GetSnapshot(App_Net_Snapshot_t *snap)
     taskEXIT_CRITICAL();
 }
 /**
-  * @brief  取最近一条下行消息的负载与主题。
-  *  
-  * @param  dst  负载接收缓冲
-  * @param  cap  负载缓冲容量
-  * @param  topic  主题接收缓冲，可为 NULL
-  * @param  topic_cap  主题缓冲容量
-  *   
-  * @retval  实际负载字节数，0 表示没有消息或参数非法
-  */
+ * @brief 取最近一条下行消息的负载与主题。
+ *
+ * @param[out] dst 负载接收缓冲，可为 NULL
+ * @param[in] cap 负载缓冲容量（byte），消息更长时按截断
+ * @param[out] topic 主题接收缓冲，可为 NULL
+ * @param[in] topic_cap 主题缓冲容量（byte），结果保证以 '\0' 结尾
+ * @return 实际负载字节数（0 表示没有消息或参数非法）
+ */
 uint16_t App_Net_GetLastMessage(uint8_t *dst, uint16_t cap, char *topic, uint16_t topic_cap)
 {
     uint16_t n = s_last_msg_len;

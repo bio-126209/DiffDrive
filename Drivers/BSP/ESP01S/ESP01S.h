@@ -156,8 +156,8 @@ typedef uint32_t (*Esp01s_TickFn_t)(void);
 /* 初始化/复位 ----------------------------------------------------------- */
 /**
   * @brief  绑定发送回调与事件回调，并清空解析状态
-  * @param  tx 发送回调（不可为 NULL；返回 < len 视为发送失败并计数）
-  * @param  cb 事件回调（可为 NULL，则只做解析不做通知）
+  * @param[in] tx 发送回调（不可为 NULL；返回 < len 视为发送失败并计数）
+  * @param[in] cb 事件回调（可为 NULL，则只做解析不做通知）
   */
 void Esp01s_Init(Esp01s_TxFn_t tx, Esp01s_EvtCb_t cb);
 
@@ -174,7 +174,7 @@ uint8_t Esp01s_IsBusy(void);
 /**
   * @brief  注册毫秒时间源（可选），用于给超时后的迟到应答隔离窗口设上限。
   *
-  * @param  fn  返回单调递增毫秒数的函数；传 0 表示取消注册
+  * @param[in] fn  返回单调递增毫秒数的函数；传 0 表示取消注册
   *
   * @retval  无
   */
@@ -187,7 +187,6 @@ void Esp01s_SetTickFn(Esp01s_TickFn_t fn);
   * 旧结果可能被当成新事务的应答，所以上层应当等窗口过期再重发。
   * 窗口在有时间源时按 ESP01S_STALE_GUARD_MS 自动过期，否则等吃到旧结果关闭。
   *
-  * @param  无
   *
   * @retval  1 = 仍在窗口内；0 = 不在窗口内
   */
@@ -198,16 +197,16 @@ Esp01s_CmdState_t Esp01s_GetState(void);
 
 /**
   * @brief  发送一条 AT 命令（自动补 "\r\n"）并进入在途状态
-  * @param  cmd 不含 CR/LF 的命令文本（内部再校验一次）
+  * @param[in] cmd 不含 CR/LF 的命令文本（内部再校验一次）
   * @retval 1 已发出；0 被拒绝（在途/超长/含非法字符/发送回调没吃完）
   */
 uint8_t Esp01s_Begin(const char *cmd);
 
 /**
   * @brief  RAW 发布：发 "AT+MQTTPUBRAW=..."，收到 '>' 后自动写 payload
-  * @param  topic   主题（≤ ESP01S_TOPIC_MAX-1，且不含 CR/LF/引号）
-  * @param  payload 原始数据（可为二进制，可含 CR/LF/引号/'OK'）
-  * @param  len     长度（≤ ESP01S_PAYLOAD_MAX）
+  * @param[in] topic   主题（≤ ESP01S_TOPIC_MAX-1，且不含 CR/LF/引号）
+  * @param[in] payload 原始数据（可为二进制，可含 CR/LF/引号/'OK'）
+  * @param[in] len     长度（≤ ESP01S_PAYLOAD_MAX）
   * @retval 1 已发出前缀；0 被拒绝
   * @note   进入在途后：前缀的 OK 不会结束事务（要等 '>'），
   *         payload 写完才回到"等最终结果"。
@@ -290,8 +289,8 @@ uint8_t Esp01s_Cmd_CipClose(uint8_t link);                            /* AT+CIPC
 
 /**
   * @brief  经已建链路发一段原始字节（AT+CIPSEND=<len> 三段式）
-  * @param  data  待发数据（可为二进制，可含 CR/LF/"OK"）
-  * @param  len   长度（1..ESP01S_CIPSEND_MAX）
+  * @param[in] data  待发数据（可为二进制，可含 CR/LF/"OK"）
+  * @param[in] len   长度（1..ESP01S_CIPSEND_MAX）
   * @retval 1 已发出命令并进入在途；0 被拒绝（在途/超长/参数非法/发送失败）
   * @note   完成事件是 ESP01S_EVT_SEND_OK；SEND FAIL 走 ESP01S_EVT_FAIL。
   */

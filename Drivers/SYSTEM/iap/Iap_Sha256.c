@@ -41,9 +41,8 @@ static const uint32_t IAP_SHA256_K[64] =
 
 /**
   * @brief  处理一个 64 字节块，更新 8 个中间字
-  * @param  state H0~H7
-  * @param  block 64 字节数据（大端解释）
-  * @retval 无
+  * @param[in,out] state H0~H7
+  * @param[in] block 64 字节数据（大端解释）
   */
 static void Iap_Sha256_Block(uint32_t state[8], const uint8_t block[IAP_SHA256_BLOCK_SIZE])
 {
@@ -88,7 +87,7 @@ static void Iap_Sha256_Block(uint32_t state[8], const uint8_t block[IAP_SHA256_B
 
 /**
   * @brief  初始化上下文（写入 FIPS 180-4 的 H0..H7 初值）
-  * @param  ctx 上下文；调用前无需清零
+  * @param[in,out] ctx 上下文；调用前无需清零
   */
 void Iap_Sha256_Init(Iap_Sha256_Ctx_t *ctx)
 {
@@ -111,9 +110,9 @@ void Iap_Sha256_Init(Iap_Sha256_Ctx_t *ctx)
 
 /**
   * @brief  把数据追加到哈希流
-  * @param  ctx  上下文
-  * @param  data 数据首地址
-  * @param  len  字节数；0 时直接返回
+  * @param[in,out] ctx  上下文
+  * @param[in] data 数据首地址
+  * @param[in] len  字节数；0 时直接返回
   * @note   内部带 64 字节缓冲，允许任意长度、任意次分批喂入
   *         （Flash 侧就是按 4 KB 分块调用的，避免占用大块 RAM）。
   */
@@ -159,8 +158,8 @@ void Iap_Sha256_Update(Iap_Sha256_Ctx_t *ctx, const void *data, uint32_t len)
 
 /**
   * @brief  收尾：补位、写长度、输出 32 字节摘要
-  * @param  ctx 上下文（内容会被改写，之后不可再 Update）
-  * @param  out 32 字节输出
+  * @param[in,out] ctx 上下文（内容会被改写，之后不可再 Update）
+  * @param[out] out 32 字节输出
   * @note   补位规则按 FIPS 180-4：先补 0x80，再补 0 到 56 mod 64，
   *         最后 8 字节大端比特长度。
   */
@@ -215,9 +214,9 @@ void Iap_Sha256_Final(Iap_Sha256_Ctx_t *ctx, uint8_t out[IAP_SHA256_DIGEST_SIZE]
 
 /**
   * @brief  一次性计算一段数据的 SHA-256
-  * @param  data 数据首地址
-  * @param  len  字节数
-  * @param  out  32 字节输出
+  * @param[in] data 数据首地址
+  * @param[in] len  字节数
+  * @param[out] out  32 字节输出
   * @note   内部用栈上上下文，等价于 Init + Update + Final。
   */
 void Iap_Sha256_Calc(const void *data, uint32_t len, uint8_t out[IAP_SHA256_DIGEST_SIZE])
@@ -231,8 +230,8 @@ void Iap_Sha256_Calc(const void *data, uint32_t len, uint8_t out[IAP_SHA256_DIGE
 
 /**
   * @brief  比较两个摘要是否相同
-  * @param  a 32 字节摘要
-  * @param  b 32 字节摘要
+  * @param[in] a 32 字节摘要
+  * @param[in] b 32 字节摘要
   * @retval 1 = 相同，0 = 不同
   * @note   定长 32 字节全比、不提前返回；习惯与安全代码保持一致，
   *         也便于用眼睛在日志里对照。

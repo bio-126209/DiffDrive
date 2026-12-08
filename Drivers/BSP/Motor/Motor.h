@@ -118,7 +118,7 @@ uint8_t        Motor_IsEnabled(void);
 
 /**
   * @brief  B 路设置有符号占空比。
-  * @param  duty_percent  -100..+100（%），正 = 正转（BIN1 高 / BIN2 低），负 = 反转；
+  * @param[in] duty_percent  -100..+100（%），正 = 正转（BIN1 高 / BIN2 低），负 = 反转；
   *                       越界限幅，0 = 该路停止（不动 STBY、不动 C 路）。
   * @retval MOTOR_ST_OK / MOTOR_ST_NOT_READY / MOTOR_ST_DISABLED / MOTOR_ST_REVERSE
   */

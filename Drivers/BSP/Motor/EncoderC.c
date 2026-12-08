@@ -72,9 +72,7 @@ static uint8_t  s_enc_c_have_base   = 0U;     /* 基准是否已建立 */
 /**
   * @brief  把 C 路编码器两相引脚配置成上拉输入，并初始化测速状态。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void EncoderC_Init(void)
 {
@@ -135,7 +133,7 @@ void EncoderC_Init(void)
 /**
   * @brief  用上一周期的计数差与时间差算出 C 路转速，结果写入输出结构。
   *  
-  * @param  out  输出结构，回填计数差、时间差与转速
+  * @param[out] out  输出结构，回填计数差、时间差与转速
   *   
   * @retval 1 = 本次给出了新样本；0 = 数据不足或参数为空
   */

@@ -27,16 +27,13 @@
                                    FLASH_FLAG_PGAERR | FLASH_FLAG_PGPERR | FLASH_FLAG_PGSERR)
 
 /** @brief 注入的日志函数，NULL 表示静默 */
-static void (*s_iap_log)(const char *text) = 0;
+static void (*s_iap_log)(const char *text) = 0;  /**< 注入的日志回调；NULL = 静默，安装过程不输出 */
 
 /**
- * @brief  输出一行 Boot 日志
+ * @brief  输出一行 Boot 日志。
  *
- * 转交给 Boot_Main 注册的日志出口（USART1），供安装过程分段打印。
- *
- * @param[in]  text  以 '\0' 结尾的文本，不要求自带换行
- *
- * @retval 无
+ * @param[in]  text  以 '\0' 结尾的文本，不要求自带换行。
+ * @note   转交给 Boot_Main 注册的日志出口（USART1），回调为 NULL 时静默返回。
  */
 static void Boot_Iap_Log(const char *text)
 {
@@ -47,13 +44,14 @@ static void Boot_Iap_Log(const char *text)
 }
 
 /**
-  * @brief  把无符号数写进缓冲（自带进制与最小位宽，不依赖 stdio）
-  * @param  p    写入位置
-  * @param  v    数值
-  * @param  base 10 或 16
-  * @param  pad  最小位数，不足补 '0'
-  * @retval 写入后的位置（不写结束符）
-  */
+ * @brief  把无符号数按指定进制写进缓冲（不依赖 stdio）。
+ *
+ * @param[in]  p     写入起点。
+ * @param[in]  v     待转换数值。
+ * @param[in]  base  进制，只支持 10 或 16。
+ * @param[in]  pad   最小位数，不足补 '0'。
+ * @return 写入后的下一个位置（不写结束符）。
+ */
 static char *Boot_Iap_PutU32(char *p, uint32_t v, uint32_t base, uint32_t pad)
 {
     char     digits[10];
@@ -82,17 +80,14 @@ static char *Boot_Iap_PutU32(char *p, uint32_t v, uint32_t base, uint32_t pad)
 }
 
 /**
- * @brief  打印单个扇区的擦除/写入进度行
+ * @brief  打印单个扇区的擦除/写入进度行。
  *
- * 掉电后可从串口最后一行定位卡在哪个扇区（S5/S6/S7），是 T027-STC-01 的
- * 复现手段：擦除前先打印，扇区号写错会立刻与预期地址对不上。
- *
- * @param[in]  sector  物理扇区号（0~11）
- * @param[in]  addr    该扇区起始地址（0x08000000 基址）
- * @param[in]  len     本扇区计划写入的字节数
- *
- * @retval 无
- * @note   只做展示，不做任何判断；不写寄存器、不阻塞。
+ * @param[in]  sector  物理扇区号（0~11）。
+ * @param[in]  addr    该扇区起始地址（0x08000000 基址）。
+ * @param[in]  len     本扇区计划写入的字节数。
+ * @note   掉电后可从串口最后一行定位卡在哪个扇区（S5/S6/S7），是 T027-STC-01 的
+ *         复现手段：擦除前先打印，扇区号写错会立刻与预期地址对不上。
+ *         只做展示，不做任何判断；不写寄存器、不阻塞。
  */
 static void Boot_Iap_LogSector(uint32_t sector, uint32_t addr, uint32_t len)
 {
@@ -113,23 +108,24 @@ static void Boot_Iap_LogSector(uint32_t sector, uint32_t addr, uint32_t len)
 }
 
 /**
-  * @brief  注入日志出口
-  * @param  fn 日志函数指针；传 NULL 表示此后静默
-  * @note   Boot_Main 在串口初始化完成后调一次，把 Boot_Log 接进来。
-  *         本模块自己不依赖串口，便于在其它宿主（测试桩）里复用。
-  */
+ * @brief  注入日志出口（函数指针，签名 void (*)(const char *)）。
+ *
+ * @param[in]  fn  日志回调，原型 void (*fn)(const char *text)；
+ *                 传 NULL 表示此后所有安装日志静默。
+ * @note   Boot_Main 在串口初始化完成后调一次，把 Boot_Log 接进来。
+ *         本模块自己不依赖串口，便于在其它宿主（测试桩）里复用。
+ */
 void Boot_Iap_SetLogger(void (*fn)(const char *text))
 {
     s_iap_log = fn;
 }
 
 /**
- * @brief  取两个无符号数中的较小者
+ * @brief  取两个无符号数中的较小者。
  *
- * @param[in]  a  参与比较的数
- * @param[in]  b  参与比较的数
- *
- * @retval 较小者；相等时返回 a
+ * @param[in]  a  参与比较的数。
+ * @param[in]  b  参与比较的数。
+ * @return 较小者；相等时返回 a。
  */
 static uint32_t Boot_Iap_Min(uint32_t a, uint32_t b)
 {
@@ -137,12 +133,14 @@ static uint32_t Boot_Iap_Min(uint32_t a, uint32_t b)
 }
 
 /**
-  * @brief  比较两段内存/Flash 是否逐字节相同
-  * @param  a   地址 A
-  * @param  b   地址 B
-  * @param  len 字节数
-  * @retval 1 相同，0 不同
-  */
+ * @brief  比较两段内存/Flash 是否逐字节相同。
+ *
+ * @param[in]  a    地址 A。
+ * @param[in]  b    地址 B。
+ * @param[in]  len  比较字节数。
+ * @return 1 完全相同；0 存在不同字节。
+ * @note   两端都按 volatile 读，避免编译器把 Flash 读优化掉。
+ */
 static uint8_t Boot_Iap_RegionEqual(uint32_t a, uint32_t b, uint32_t len)
 {
     volatile const uint8_t *pa = (volatile const uint8_t *)a;
@@ -161,13 +159,14 @@ static uint8_t Boot_Iap_RegionEqual(uint32_t a, uint32_t b, uint32_t len)
 }
 
 /**
-  * @brief  把 src 起的 len 字节按字编程到 dst（尾部不足 4 字节按字节写）
-  * @param  dst 目标地址（Flash）
-  * @param  src 源地址（Flash，候选区）
-  * @param  len 字节数
-  * @retval 1 成功，0 失败
-  * @note   调用前目标扇区必须已擦除
-  */
+ * @brief  把 src 起的 len 字节按字编程到 dst（尾部不足 4 字节按字节写）。
+ *
+ * @param[in]  dst  目标地址（运行区 Flash）。
+ * @param[in]  src  源地址（候选区 Flash）。
+ * @param[in]  len  字节数。
+ * @return 1 全部写入成功；0 中途出错（FLASH_Status 非 COMPLETE）。
+ * @note   调用前目标扇区必须已擦除；函数内部自行 Unlock/Lock 并清错误标志。
+ */
 static uint8_t Boot_Iap_ProgramRange(uint32_t dst, uint32_t src, uint32_t len)
 {
     uint32_t done = 0U;
@@ -201,10 +200,13 @@ static uint8_t Boot_Iap_ProgramRange(uint32_t dst, uint32_t src, uint32_t len)
 }
 
 /**
-  * @brief  擦除运行 APP 区第 index 个 128 KiB 扇区
-  * @param  index 0 ~ IAP_APP_SECTOR_COUNT-1
-  * @retval 1 成功，0 失败
-  */
+ * @brief  擦除运行 APP 区第 index 个 128 KiB 扇区。
+ *
+ * @param[in]  index  扇区下标，0 ~ IAP_APP_SECTOR_COUNT-1。
+ * @return 1 擦除成功；0 FLASH_Status 非 COMPLETE。
+ * @note   入参必须左移 3 位再传给 FLASH_EraseSector（见函数内注释与 T027-STC-01），
+ *         误传裸编号会把 bit0/bit1/bit2 同时置起，等于整片擦除。
+ */
 static uint8_t Boot_Iap_EraseAppSector(uint32_t index)
 {
     FLASH_Status st;
@@ -225,13 +227,14 @@ static uint8_t Boot_Iap_EraseAppSector(uint32_t index)
 }
 
 /**
-  * @brief  计算一段 Flash 内容的 SHA-256
-  * @param  addr 起始地址（Flash 映射地址，可直接按字节读）
-  * @param  len  字节数
-  * @param  out  输出 32 字节摘要
-  * @note   按 4 KB 分块喂入，栈上只占一个分块缓冲，不整体搬进 RAM。
-  *         运行区上限 384 KiB，因此最坏 96 次分块。
-  */
+ * @brief  计算一段 Flash 内容的 SHA-256。
+ *
+ * @param[in]  addr  起始地址（Flash 映射地址，可直接按字节读）。
+ * @param[in]  len   字节数。
+ * @param[out] out   输出 32 字节摘要缓冲。
+ * @note   按 4 KB 分块喂入，栈上只占一个分块缓冲，不整体搬进 RAM。
+ *         运行区上限 384 KiB，因此最坏 96 次分块。
+ */
 void Boot_Iap_HashRegion(uint32_t addr, uint32_t len, uint8_t out[32])
 {
     Iap_Sha256_Ctx_t ctx;
@@ -249,15 +252,16 @@ void Boot_Iap_HashRegion(uint32_t addr, uint32_t len, uint8_t out[32])
 }
 
 /**
-  * @brief  从运行区尾部向前扫描，推断运行区实际写入长度
-  * @param  base    区起始地址
-  * @param  max_len 区容量
-  * @retval 推断长度（4 的倍数）；全区为 0xFF 时返回 0
-  * @note   用途：元数据只保留一条记录，PENDING/REJECTED/FAILED 时 image_len 描述的是
-  *         “候选镜像”，此时它不能代表运行区。运行区复核必须能独立判断，
-  *         否则候选被拒会连带把完好的旧 APP 判成不可用（台账 T027-STC-02）。
-  *         扫描只读 flash，不改变任何状态；最后一个非 0xFF word 之后的 0xFF 视为未写入。
-  */
+ * @brief  从运行区尾部向前扫描，推断运行区实际写入长度。
+ *
+ * @param[in]  base     区起始地址。
+ * @param[in]  max_len  区容量。
+ * @return 推断长度（4 的倍数）；全区为 0xFF 时返回 0。
+ * @note   用途：元数据只保留一条记录，PENDING/REJECTED/FAILED 时 image_len 描述的是
+ *         “候选镜像”，此时它不能代表运行区。运行区复核必须能独立判断，
+ *         否则候选被拒会连带把完好的旧 APP 判成不可用（台账 T027-STC-02）。
+ *         扫描只读 flash，不改变任何状态；最后一个非 0xFF word 之后的 0xFF 视为未写入。
+ */
 static uint32_t Boot_Iap_ScanLength(uint32_t base, uint32_t max_len)
 {
     uint32_t addr;
@@ -277,15 +281,16 @@ static uint32_t Boot_Iap_ScanLength(uint32_t base, uint32_t max_len)
 }
 
 /**
-  * @brief  校验镜像向量表（初始 SP 与复位入口）
-  * @param  base   镜像起始地址（候选区或运行区）
-  * @param  len    镜像长度；0 = 长度未知，只查分区范围
-  * @param  reason 失败原因（静态字符串），可为 NULL
-  * @retval BOOT_IAP_OK 或 BOOT_IAP_ERR_VECTOR
-  * @note   判据：SP 8 字节对齐、落在主 SRAM 且排除 CCM；复位入口 bit0 = 1（Thumb）
-  *         且落在 [IAP_APP_START, IAP_APP_START + len) 内。
-  *         这条检查挡的是“候选区是空白 / 半截镜像 / 按错地址链接的镜像”。
-  */
+ * @brief  校验镜像向量表（初始 SP 与复位入口）。
+ *
+ * @param[in]  base    镜像起始地址（候选区或运行区）。
+ * @param[in]  len     镜像长度；0 = 长度未知，只查分区范围。
+ * @param[out] reason  失败原因（静态字符串），可为 NULL。
+ * @return BOOT_IAP_OK 向量有效；BOOT_IAP_ERR_VECTOR 任一项判据不通过。
+ * @note   判据：SP 8 字节对齐、落在主 SRAM 且排除 CCM；复位入口 bit0 = 1（Thumb）
+ *         且落在 [IAP_APP_START, IAP_APP_START + len) 内。
+ *         这条检查挡的是“候选区是空白 / 半截镜像 / 按错地址链接的镜像”。
+ */
 Boot_Iap_Status_t Boot_Iap_CheckVectors(uint32_t base, uint32_t len, const char **reason)
 {
     uint32_t sp;
@@ -341,13 +346,14 @@ Boot_Iap_Status_t Boot_Iap_CheckVectors(uint32_t base, uint32_t len, const char 
 }
 
 /**
-  * @brief  安装前的完整校验：地址、长度、向量表、SHA-256
-  * @param  meta   升级元数据（image_addr / source_addr / image_len / sha256）
-  * @param  reason 失败原因，可为 NULL
-  * @retval BOOT_IAP_OK / BOOT_IAP_ERR_ADDR / ERR_LEN / ERR_VECTOR / ERR_SHA
-  * @note   全程只读，不碰运行区：校验不过时运行区里仍是原来的 APP。
-  *         SHA-256 覆盖候选区 [IAP_CAND_START, +image_len) 的整段字节。
-  */
+ * @brief  安装前的完整校验：地址、长度、向量表、SHA-256。
+ *
+ * @param[in]  meta    升级元数据（image_addr / source_addr / image_len / sha256）。
+ * @param[out] reason  失败原因（静态字符串），可为 NULL。
+ * @return BOOT_IAP_OK；或 ERR_PARAM / ERR_ADDR / ERR_LEN / ERR_VECTOR / ERR_SHA。
+ * @note   全程只读，不碰运行区：校验不过时运行区里仍是原来的 APP。
+ *         SHA-256 覆盖候选区 [IAP_CAND_START, +image_len) 的整段字节。
+ */
 Boot_Iap_Status_t Boot_Iap_ValidateCandidate(const Iap_Meta_Record_t *meta, const char **reason)
 {
     uint8_t sha[32];
@@ -393,20 +399,21 @@ Boot_Iap_Status_t Boot_Iap_ValidateCandidate(const Iap_Meta_Record_t *meta, cons
 }
 
 /**
-  * @brief  把候选镜像装进运行区（支持掉电续装）
-  * @param  meta   升级元数据；progress 会被就地更新为安装进度
-  * @param  reason 失败原因，可为 NULL
-  * @retval BOOT_IAP_OK / ERR_PARAM / ERR_LEN / ERR_ERASE / ERR_WRITE / ERR_META / ERR_SHA
-  * @note   逐扇区推进（S5/S6/S7 各 128 KiB），每个扇区四步：
-  *         1) 擦除前先 Iap_Meta_Save(INSTALLING, progress) —— 掉电后知道“要重装”；
-  *         2) 擦除该扇区；
-  *         3) 从候选区按字编程，尾部不足 4 字节按字节写；
-  *         4) 逐字节回读比对，通过后才把 progress 前移到扇区边界并再存一次。
-  *         续装时 progress 只信扇区边界；对已写过的那部分会逐扇区复核，
-  *         发现不一致就重擦该扇区，所以“写一半掉电”不会留下前后拼接的混合镜像。
-  *         全部写完后再对运行区整段重算 SHA-256，一致才写 INSTALLED + VERIFY_ON_BOOT。
-  *         任一步失败都写 FAILED 并返回；候选区始终不动，可以重试。
-  */
+ * @brief  把候选镜像装进运行区（支持掉电续装）。
+ *
+ * @param[in,out]  meta   升级元数据；state/progress 会被就地更新为安装进度。
+ * @param[out]     reason 失败原因（静态字符串），可为 NULL。
+ * @return BOOT_IAP_OK；或 ERR_PARAM / ERR_LEN / ERR_ERASE / ERR_WRITE / ERR_META / ERR_SHA。
+ * @note   逐扇区推进（S5/S6/S7 各 128 KiB），每个扇区四步：
+ *         1) 擦除前先 Iap_Meta_Save(INSTALLING, progress) —— 掉电后知道“要重装”；
+ *         2) 擦除该扇区；
+ *         3) 从候选区按字编程，尾部不足 4 字节按字节写；
+ *         4) 逐字节回读比对，通过后才把 progress 前移到扇区边界并再存一次。
+ *         续装时 progress 只信扇区边界；对已写过的那部分会逐扇区复核，
+ *         发现不一致就重擦该扇区，所以“写一半掉电”不会留下前后拼接的混合镜像。
+ *         全部写完后再对运行区整段重算 SHA-256，一致才写 INSTALLED + VERIFY_ON_BOOT。
+ *         任一步失败都写 FAILED 并返回；候选区始终不动，可以重试。
+ */
 Boot_Iap_Status_t Boot_Iap_Install(Iap_Meta_Record_t *meta, const char **reason)
 {
     Iap_Meta_Record_t work;
@@ -539,15 +546,16 @@ Boot_Iap_Status_t Boot_Iap_Install(Iap_Meta_Record_t *meta, const char **reason)
 }
 
 /**
-  * @brief  启动前的运行区复核
-  * @param  meta      元数据，提供 image_len 与 sha256
-  * @param  check_sha 1 = 连 SHA-256 一起核；0 = 只核长度与向量表
-  * @param  reason    失败原因，可为 NULL
-  * @retval BOOT_IAP_OK 或 BOOT_IAP_ERR_VECTOR / ERR_SHA
-  * @note   check_sha = 0 是“已拒装的镜像仍想试着启动”的降级路径：
-  *         只保证向量表能跳，代价是可能跳进内容已损坏的 APP。
-  *         真正决定跳不跳的是调用方 Boot_TryStartApp()，本函数只给结论。
-  */
+ * @brief  启动前的运行区复核。
+ *
+ * @param[in]  meta       元数据，提供 image_len 与 sha256。
+ * @param[in]  check_sha  1 = 连 SHA-256 一起核；0 = 只核长度与向量表。
+ * @param[out] reason     失败原因（静态字符串），可为 NULL。
+ * @return BOOT_IAP_OK；或 ERR_PARAM / ERR_VECTOR / ERR_SHA。
+ * @note   check_sha = 0 是“已拒装的镜像仍想试着启动”的降级路径：
+ *         只保证向量表能跳，代价是可能跳进内容已损坏的 APP。
+ *         真正决定跳不跳的是调用方 Boot_TryStartApp()，本函数只给结论。
+ */
 Boot_Iap_Status_t Boot_Iap_VerifyApp(const Iap_Meta_Record_t *meta, uint8_t check_sha, const char **reason)
 {
     uint8_t  sha[32];

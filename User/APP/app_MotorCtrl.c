@@ -95,11 +95,14 @@ static App_MotorCtrl_Path_t s_motor_ctrl_path[APP_MOTOR_CTRL_PATH_NUM];
 /* 一致快照（T026-R05）：每个控制拍结束后在临界区里整块发布，
  * 屏幕/遥测只读这一份，不再逐个读全局量拼数据。 */
 static App_MotorCtrl_Snapshot_t s_motor_ctrl_snap;
+/** 一致快照是否已发布过至少一拍（0=从未发布，1=已发布） */
 static uint8_t                  s_motor_ctrl_snap_ready = 0U;
 
 /* 共用增益（两路同参数，保留变量是为了 PID_Init 与快照统一取值） */
 static float s_motor_ctrl_kp = APP_MOTOR_CTRL_B_KP;
+/** 两路共用的积分增益（%/RPM/s），供 PID_Init 与快照取值 */
 static float s_motor_ctrl_ki = APP_MOTOR_CTRL_B_KI;
+/** 两路共用的微分增益，第一版固定 0（不用微分项） */
 static float s_motor_ctrl_kd = APP_MOTOR_CTRL_B_KD;
 
 /* 共享 STBY 是否已使能 */
@@ -107,8 +110,11 @@ static uint8_t s_enabled = 0U;
 
 /* 时基（DWT 周期数 -> us） */
 static uint32_t s_dwt_cycles_last = 0U;
+/** 自上电起的累计运行时长（us，64 位单调不回绕） */
 static uint64_t s_uptime_us       = 0U;
+/** 本拍实测周期（us），App_MotorCtrl_Tick 每拍刷新 */
 static uint32_t s_dt_us           = 0U;
+/** 上电以来实测周期的最大值（us），只在变大时更新 */
 static uint32_t s_dt_max_us       = 0U;
 #if (APP_MOTOR_CTRL_LOG_ENABLE != 0)
 static uint32_t s_log_acc_us      = 0U;   /* 只在日志开启时存在：关闭时它是无人读的死变量 */
@@ -118,39 +124,64 @@ static uint32_t s_log_acc_us      = 0U;   /* 只在日志开启时存在：关�
 /* 对外可观察量（定义）                                                         */
 /* --------------------------------------------------------------------------- */
 
+/** 电机控制任务句柄；创建成功前为 NULL，调试器/看门狗可查 */
 TaskHandle_t      g_app_motor_ctrl_task          = NULL;
+/** xTaskCreate 的原始返回码（pdPASS 或错误码），跨调用保留 */
 volatile int32_t  g_app_motor_ctrl_create_ret    = 0;
 
+/** B 路当前占空比（%，0..30）；控制任务写，遥测/屏幕只读 */
 volatile int16_t  g_app_motor_ctrl_b_duty        = 0;
+/** C 路当前占空比（%，0..30）；控制任务写，遥测/屏幕只读 */
 volatile int16_t  g_app_motor_ctrl_c_duty        = 0;
 volatile uint32_t g_app_motor_ctrl_b_status      = (uint32_t)MOTOR_ST_NOT_READY;
 volatile uint32_t g_app_motor_ctrl_c_status      = (uint32_t)MOTOR_ST_NOT_READY;
+/** 已执行的控制拍数（累计，约 49.7 天回绕） */
 volatile uint32_t g_app_motor_ctrl_scan_count    = 0;
+/** 按键/链路成功改变目标的次数（每次变更 +1） */
 volatile uint32_t g_app_motor_ctrl_event_count   = 0;
+/** 共享 STBY 是否已使能（0=未使能，1=已使能，B/C 共用） */
 volatile uint32_t g_app_motor_ctrl_motor_on      = 0;
 
+/** B 路实测转速 ×10（RPM×10，int16 饱和后值，仅供显示） */
 volatile int16_t  g_app_motor_ctrl_b_rpm_x10     = 0;
+/** C 路实测转速 ×10（RPM×10，int16 饱和后值，仅供显示） */
 volatile int16_t  g_app_motor_ctrl_c_rpm_x10     = 0;
+/** B 路目标转速（RPM，0..60），闭环与快照同一时刻更新 */
 volatile int32_t  g_app_motor_ctrl_b_target_rpm  = 0;
+/** C 路目标转速（RPM，0..60），闭环与快照同一时刻更新 */
 volatile int32_t  g_app_motor_ctrl_c_target_rpm  = 0;
+/** B 路误差 ×10（目标×10 − 实测×10，单位 RPM×10） */
 volatile int32_t  g_app_motor_ctrl_b_error_x10   = 0;
+/** C 路误差 ×10（目标×10 − 实测×10，单位 RPM×10） */
 volatile int32_t  g_app_motor_ctrl_c_error_x10   = 0;
+/** B 路 PI 积分项 ×10（%，限幅 0..30） */
 volatile int32_t  g_app_motor_ctrl_b_integral_x10 = 0;
+/** C 路 PI 积分项 ×10（%，限幅 0..30） */
 volatile int32_t  g_app_motor_ctrl_c_integral_x10 = 0;
+/** B 路本拍编码器采样是否有效（0=无效，1=有效） */
 volatile uint32_t g_app_motor_ctrl_sample_valid  = 0;
+/** C 路本拍编码器采样是否有效（0=无效，1=有效） */
 volatile uint32_t g_app_motor_ctrl_c_sample_valid = 0;
 
+/** 本拍周期（us），与内部 s_dt_us 同值，供遥测/屏幕读取 */
 volatile uint32_t g_app_motor_ctrl_dt_us          = 0;
+/** 上电以来最大周期（us），判断调度是否被长期挤占 */
 volatile uint32_t g_app_motor_ctrl_dt_max_us      = 0;
+/** 周期超限（>30 ms）累计拍数，不清零，仅作现场诊断 */
 volatile uint32_t g_app_motor_ctrl_overrun_count  = 0;
+/** 节拍重同步次数（挤拍/落后超 4 周期/等待超时各 +1） */
 volatile uint32_t g_app_motor_ctrl_resync_count   = 0;
+/** PID_Calculate 返回非 OK 的累计次数（每次都会锁存故障） */
 volatile uint32_t g_app_motor_ctrl_pi_fail        = 0;
 
 volatile uint32_t g_app_motor_ctrl_fault          = (uint32_t)MOTOR_CTRL_FAULT_NONE;
 volatile uint32_t g_app_motor_ctrl_c_fault        = (uint32_t)MOTOR_CTRL_FAULT_NONE;
 
+/** 两路共用的比例增益（占空比 %/RPM），与 PID 实例内值一致 */
 volatile float    g_app_motor_ctrl_kp             = APP_MOTOR_CTRL_B_KP;
+/** 两路共用的积分增益（%/RPM/s），与 PID 实例内值一致 */
 volatile float    g_app_motor_ctrl_ki             = APP_MOTOR_CTRL_B_KI;
+/** 两路共用的微分增益，固定 0，与 PID 实例内值一致 */
 volatile float    g_app_motor_ctrl_kd             = APP_MOTOR_CTRL_B_KD;
 
 /* --------------------------------------------------------------------------- */
@@ -158,10 +189,12 @@ volatile float    g_app_motor_ctrl_kd             = APP_MOTOR_CTRL_B_KD;
 /* --------------------------------------------------------------------------- */
 
 /**
-  * @brief  把周期数换算成 us（64 位中间量，长间隔不溢出）。
-  * @param  cycles  周期数
-  * @retval 对应的 us（超过 uint32 上限时饱和）
-  */
+ * @brief 把 DWT 周期数换算成微秒，超 32 位饱和。
+ *
+ * @param[in] cycles 待换算的周期数（SystemCoreClock 域），0..2^64-1
+ * @return 对应微秒数；超过 0xFFFFFFFF 时饱和到该值
+ * @note 64 位中间量，长间隔不溢出；只在电机任务上下文调用。
+ */
 static uint32_t App_MotorCtrl_UsFromCycles(uint64_t cycles)
 {
     uint64_t us = (cycles * 1000000ULL) / (uint64_t)SystemCoreClock;
@@ -174,10 +207,11 @@ static uint32_t App_MotorCtrl_UsFromCycles(uint64_t cycles)
 }
 
 /**
-  * @brief  推进 DWT 时基，返回本拍到上一拍的真实间隔并累加 uptime。
-  * @param  无
-  * @retval 本拍实测间隔（us）
-  */
+ * @brief 推进 DWT 时基并返回本拍实际间隔。
+ *
+ * @return 本拍与上一拍的间隔（us），由 32 位周期差换算
+ * @note 无符号减法天然处理计数器回绕；只能在电机任务里调用。
+ */
 static uint32_t App_MotorCtrl_Tick(void)
 {
     uint32_t now;
@@ -194,10 +228,12 @@ static uint32_t App_MotorCtrl_Tick(void)
 }
 
 /**
-  * @brief  32 位转速值饱和到 int16（只用于遥测/显示快照，闭环不用窄化值）。
-  * @param  v  转速 ×10
-  * @retval int16 范围内的值
-  */
+ * @brief 把 32 位转速值饱和到 int16 范围。
+ *
+ * @param[in] v 转速 ×10（RPM×10），-2^31..2^31-1
+ * @return 饱和后的值（-32768..32767）
+ * @note 只用于遥测/显示快照，闭环内部始终用 int32，不做窄化。
+ */
 static int16_t App_MotorCtrl_Saturate16(int32_t v)
 {
     if (v > 32767)
@@ -212,10 +248,12 @@ static int16_t App_MotorCtrl_Saturate16(int32_t v)
 }
 
 /**
-  * @brief  浮点数转 0.1 单位整数（四舍五入，不用浮点 printf）。
-  * @param  v  待换算值
-  * @retval v × 10 的整数表示
-  */
+ * @brief 把浮点值四舍五入成 0.1 单位的整数。
+ *
+ * @param[in] v 待换算值（RPM、占空比 % 等）
+ * @return v×10 的整数表示，四舍五入取整
+ * @note 避免在 MCU 上用浮点 printf。
+ */
 static int32_t App_MotorCtrl_Tenths(float v)
 {
     float s = v * 10.0f;
@@ -233,16 +271,18 @@ static int32_t App_MotorCtrl_Tenths(float v)
 
 #if (APP_MOTOR_CTRL_LOG_ENABLE != 0)
 
+/** 日志行缓冲（APP_MOTOR_CTRL_LOG_LINE_MAX 字节），仅日志代码使用 */
 static char s_motor_ctrl_line[APP_MOTOR_CTRL_LOG_LINE_MAX];
 
 /**
-  * @brief  把 0.1 单位的整型值格式化成 "符号 + 整数.一位小数"。
-  * @param  dst  输出缓冲
-  * @param  cap  容量
-  * @param  ok   1 = 值可信；0 = 显示 "--"
-  * @param  x10  值 ×10
-  * @retval 无
-  */
+ * @brief 把 ×10 的整数格式化成"符号+整数.一位小数"。
+ *
+ * @param[out] dst 输出缓冲，写入结果或以 "--" 表示无效
+ * @param[in]  cap dst 容量（字节），0 时只调一次空 snprintf
+ * @param[in]  ok  1=值可信；0=显示 "--"
+ * @param[in]  x10 值 ×10（如转速 RPM×10、积分 %×10）
+ * @note 仅在日志打开时编译；不做浮点运算。
+ */
 static void App_MotorCtrl_FormatTenth(char *dst, uint32_t cap, uint8_t ok, int32_t x10)
 {
     int32_t mag;
@@ -260,10 +300,11 @@ static void App_MotorCtrl_FormatTenth(char *dst, uint32_t cap, uint8_t ok, int32
 }
 
 /**
-  * @brief  故障码转文本（日志用）。
-  * @param  fault  App_MotorCtrl_Fault_t 取值
-  * @retval 短名
-  */
+ * @brief 把故障码转成日志用短名。
+ *
+ * @param[in] fault 故障码（0..6，超出返回 "unknown"）
+ * @return 指向静态字符串的指针，调用方不得释放
+ */
 static const char *App_MotorCtrl_FaultText(uint32_t fault)
 {
     switch (fault)
@@ -279,7 +320,11 @@ static const char *App_MotorCtrl_FaultText(uint32_t fault)
     }
 }
 
-/** @brief 上电参数行（只在上电打印一次）。 */
+/**
+ * @brief 上电时打印一次两路共用的参数行。
+ *
+ * @note 只在 App_MotorCtrlTask 初始化末尾调用一次；LOG_ENABLE=0 时整段宏替换为空。
+ */
 static void App_MotorCtrl_LogInit(void)
 {
     (void)snprintf(s_motor_ctrl_line, sizeof(s_motor_ctrl_line),
@@ -292,12 +337,10 @@ static void App_MotorCtrl_LogInit(void)
 }
 
 /**
- * @brief  记录目标转速变更
+ * @brief 记录一路目标转速的变更事件。
  *
- * @param[in]     idx  电机索引
- * @param[in]     target_rpm  目标转速
- *
- * @retval 无
+ * @param[in] idx 路径索引（0=B，1=C）
+ * @param[in] target_rpm 新的目标转速（RPM，0..60）
  */
 static void App_MotorCtrl_LogTarget(uint8_t idx, int32_t target_rpm)
 {
@@ -308,12 +351,11 @@ static void App_MotorCtrl_LogTarget(uint8_t idx, int32_t target_rpm)
 }
 
 /**
- * @brief  记录电机启动事件
+ * @brief 记录一路从 0 起转并带上宽限时长。
  *
- * @param[in]     idx  电机索引
- * @param[in]     target_rpm  目标转速
- *
- * @retval 无
+ * @param[in] idx 路径索引（0=B，1=C）
+ * @param[in] target_rpm 本次起转目标（RPM，1..60）
+ * @note 宽限 APP_MOTOR_CTRL_START_GRACE_MS（500 ms）内不判无反馈/反向。
  */
 static void App_MotorCtrl_LogStart(uint8_t idx, int32_t target_rpm)
 {
@@ -325,15 +367,13 @@ static void App_MotorCtrl_LogStart(uint8_t idx, int32_t target_rpm)
 }
 
 /**
- * @brief  记录电机停止事件及原因
+ * @brief 记录一路停机事件、原因与锁存状态。
  *
- * @param[in]     idx  电机索引
- * @param[in]     why  停止原因文本
- * @param[in]     prev_rpm  停止前转速
- * @param[in]     fault  故障位图
- * @param[in]     cleared  是否已清故障
- *
- * @retval 无
+ * @param[in] idx 路径索引（0=B，1=C）
+ * @param[in] why 停机原因短 ASCII（"rpm0"/"link0"/"keyclear"），可为 NULL
+ * @param[in] prev_rpm 停机前的目标转速（RPM）
+ * @param[in] fault 停机后的故障码（0..6）
+ * @param[in] cleared 1=本次同时解除锁存；0=保持
  */
 static void App_MotorCtrl_LogStop(uint8_t idx, const char *why, int32_t prev_rpm,
                                   uint32_t fault, uint8_t cleared)
@@ -347,12 +387,11 @@ static void App_MotorCtrl_LogStop(uint8_t idx, const char *why, int32_t prev_rpm
 }
 
 /**
- * @brief  记录锁存的故障位
+ * @brief 记录一路刚锁存的故障码。
  *
- * @param[in]     idx  电机索引
- * @param[in]     fault  故障位图
- *
- * @retval 无
+ * @param[in] idx 路径索引（0=B，1=C）
+ * @param[in] fault 故障码（0..6）
+ * @note 同时打印占空比与本拍周期，便于区分驱动问题还是反馈问题。
  */
 static void App_MotorCtrl_LogFault(uint8_t idx, uint32_t fault)
 {
@@ -367,10 +406,11 @@ static void App_MotorCtrl_LogFault(uint8_t idx, uint32_t fault)
 }
 
 /**
-  * @brief  每 LOG_PERIOD_MS 输出两路各一行（先采样后打印，不额外读编码器）。
-  * @param  dt_us  本拍实测周期（us）
-  * @retval 无
-  */
+ * @brief 每 100 ms 输出两路各一行运行状态。
+ *
+ * @param[in] dt_us 本拍实测周期（us），累加到日志周期
+ * @note 先采样后打印，不额外读编码器；停摆后不补发，只回落正常节拍。
+ */
 static void App_MotorCtrl_LogPeriodic(uint32_t dt_us)
 {
     uint8_t idx;
@@ -430,12 +470,13 @@ static void App_MotorCtrl_LogPeriodic(uint32_t dt_us)
 /* --------------------------------------------------------------------------- */
 
 /**
-  * @brief  用实测电平建立初始稳定态（上电按住不产生启动事件）。
-  * @param  key  按键状态
-  * @param  raw  逻辑有效值
-  * @param  now  当前 tick
-  * @retval 无
-  */
+ * @brief 用实测电平建立按键初始稳定态。
+ *
+ * @param[in,out] key 消抖状态，四个字段全部覆盖
+ * @param[in] raw 逻辑有效电平（1=按下，0=松开）
+ * @param[in] now 当前 tick（ms）
+ * @note 上电调用一次：按住上电不会立刻产生按下事件。
+ */
 static void App_MotorCtrl_KeySync(App_MotorCtrl_KeyState_t *key, uint8_t raw, TickType_t now)
 {
     key->candidate     = raw;
@@ -445,12 +486,14 @@ static void App_MotorCtrl_KeySync(App_MotorCtrl_KeyState_t *key, uint8_t raw, Ti
 }
 
 /**
-  * @brief  推进按键状态机，识别「已确认松开 -> 稳定按下」这一个沿。
-  * @param  key  按键状态
-  * @param  raw  逻辑有效值
-  * @param  now  当前 tick
-  * @retval 1 = 本拍有一次按下事件；0 = 无
-  */
+ * @brief 推进按键状态机，识别一次确认松开后的按下沿。
+ *
+ * @param[in,out] key 消抖状态（候选/稳定电平、时刻、是否见过松开）
+ * @param[in] raw 逻辑有效电平（1=按下，0=松开）
+ * @param[in] now 当前 tick（ms）
+ * @return 1=本拍产生一次按下事件；0=无事件
+ * @note 长按不再连发；消抖 20 ms（APP_MOTOR_CTRL_DEBOUNCE_MS）。
+ */
 static uint8_t App_MotorCtrl_KeyUpdate(App_MotorCtrl_KeyState_t *key, uint8_t raw, TickType_t now)
 {
     if (raw != key->candidate)
@@ -492,10 +535,11 @@ static uint8_t App_MotorCtrl_KeyUpdate(App_MotorCtrl_KeyState_t *key, uint8_t ra
 /* --------------------------------------------------------------------------- */
 
 /**
-  * @brief  首次需要非零输出时显式使能共享 STBY（一次使能覆盖两路）。
-  * @param  无
-  * @retval 1 = 已使能；0 = 电机未就绪
-  */
+ * @brief 首次需要非零输出时显式使能共享 STBY。
+ *
+ * @return 1=已使能（一次覆盖 B/C 两路）；0=电机未就绪或使能失败
+ * @note 成功后 s_enabled 置位，后续调用直接返回 1，不重复使能。
+ */
 static uint8_t App_MotorCtrl_EnsureEnabled(void)
 {
     if (s_enabled != 0U)
@@ -524,11 +568,11 @@ static uint8_t App_MotorCtrl_EnsureEnabled(void)
 }
 
 /**
-  * @brief  把本次驱动返回值写进对应一路的可观察量。
-  * @param  idx     路径索引
-  * @param  status  驱动返回值
-  * @retval 无
-  */
+ * @brief 把本次驱动返回值写进对应一路的状态可观察量。
+ *
+ * @param[in] idx 路径索引（0=B，1=C）
+ * @param[in] status Motor_Status_t 驱动返回值
+ */
 static void App_MotorCtrl_StoreStatus(uint8_t idx, Motor_Status_t status)
 {
     if (idx == APP_MOTOR_CTRL_PATH_B)
@@ -542,11 +586,12 @@ static void App_MotorCtrl_StoreStatus(uint8_t idx, Motor_Status_t status)
 }
 
 /**
-  * @brief  下发某一路占空比：0 走显式 Stop，非 0 先使能再 SetDuty。
-  * @param  idx  路径索引
-  * @param  pct  目标占空比（%），本模块只给 [0, PWM_MAX]
-  * @retval 无
-  */
+ * @brief 下发一路占空比：0 走显式 Stop，非 0 先使能再 SetDuty。
+ *
+ * @param[in] idx 路径索引（0=B，1=C）
+ * @param[in] pct 目标占空比（%），本模块只给 0..APP_MOTOR_CTRL_PWM_MAX_INT（30）
+ * @note 驱动返回非 OK 时走 App_Tasks_FaultStop 关全板；已在停止态则跳过重复下发。
+ */
 static void App_MotorCtrl_PathApplyDuty(uint8_t idx, int16_t pct)
 {
     App_MotorCtrl_Path_t *p = &s_motor_ctrl_path[idx];
@@ -609,12 +654,13 @@ static void App_MotorCtrl_PathApplyDuty(uint8_t idx, int16_t pct)
 }
 
 /**
-  * @brief  停止某一路、清零目标、复位 PI，并按需解除故障锁存。
-  * @param  idx          路径索引
-  * @param  why          停机原因（日志用，短 ASCII）
-  * @param  clear_latch  1 = 同时解除故障锁存
-  * @retval 无
-  */
+ * @brief 停一路：清目标与保护累计、复位 PI，按需解除锁存。
+ *
+ * @param[in] idx 路径索引（0=B，1=C）
+ * @param[in] why 停机原因短 ASCII（"rpm0"/"link0"/"keyclear"，日志用），可为 NULL
+ * @param[in] clear_latch 1=同时解除故障锁存；0=保留
+ * @note 立即下发 0 占空比，不等下一拍。
+ */
 static void App_MotorCtrl_PathStop(uint8_t idx, const char *why, uint8_t clear_latch)
 {
     App_MotorCtrl_Path_t *p    = &s_motor_ctrl_path[idx];
@@ -660,11 +706,12 @@ static void App_MotorCtrl_PathStop(uint8_t idx, const char *why, uint8_t clear_l
 }
 
 /**
-  * @brief  记录并锁存某一路的故障：立即停机，该路按键只用于解除锁存。
-  * @param  idx    路径索引
-  * @param  fault  故障码
-  * @retval 无
-  */
+ * @brief 锁存一路故障并立即停机。
+ *
+ * @param[in] idx 路径索引（0=B，1=C）
+ * @param[in] fault 故障码（1..6；MOTOR_CTRL_FAULT_NONE 无意义）
+ * @note 锁存后该路只接受本路按键解锁，链路目标一律被拒。
+ */
 static void App_MotorCtrl_PathLatch(uint8_t idx, App_MotorCtrl_Fault_t fault)
 {
     App_MotorCtrl_Path_t *p = &s_motor_ctrl_path[idx];
@@ -692,10 +739,11 @@ static void App_MotorCtrl_PathLatch(uint8_t idx, App_MotorCtrl_Fault_t fault)
 }
 
 /**
-  * @brief  解除某一路的故障锁存（对应按键按下时调用，本拍不改目标）。
-  * @param  idx  路径索引
-  * @retval 无
-  */
+ * @brief 解除一路故障锁存并清保护累计。
+ *
+ * @param[in] idx 路径索引（0=B，1=C）
+ * @note 由该路按键按下触发，本拍不改目标转速；日志以 why="keyclear" 记录。
+ */
 static void App_MotorCtrl_PathClearFault(uint8_t idx)
 {
     App_MotorCtrl_Path_t *p = &s_motor_ctrl_path[idx];
@@ -719,11 +767,12 @@ static void App_MotorCtrl_PathClearFault(uint8_t idx)
 }
 
 /**
-  * @brief  按键调整某一路的目标转速（一次一步，限幅，不连发）。
-  * @param  idx        路径索引
-  * @param  direction  +1 = 增加，-1 = 减小
-  * @retval 无
-  */
+ * @brief 按一次按键步进调整一路目标转速。
+ *
+ * @param[in] idx 路径索引（0=B，1=C）
+ * @param[in] direction +1=上调一档；-1=下调一档
+ * @note 步长 10 RPM（APP_MOTOR_CTRL_RPM_STEP），限幅 0..60；锁存中只解锁不改目标。
+ */
 static void App_MotorCtrl_PathAdjust(uint8_t idx, int8_t direction)
 {
     App_MotorCtrl_Path_t *p = &s_motor_ctrl_path[idx];
@@ -791,16 +840,14 @@ static void App_MotorCtrl_PathAdjust(uint8_t idx, int8_t direction)
 
 #if (LINK_ENABLE != 0)
 /**
-  * @brief  写入某一路的绝对目标转速（上位机链路专用，非按键步进）。
-  * @param  idx  路径索引
-  * @param  rpm  目标转速，RPM_MIN..RPM_MAX 之外会被限幅
-  * @retval 无
-  * @note   与 App_MotorCtrl_PathAdjust 保持同一套不变量：目标变化就清保护
-  *         累计、目标到 0 显式停机（但不解除锁存）、从 0 起转时重设宽限起点
-  *         并清 PID 积分。两处若有一处改了，另一处必须同步——这是刻意保留的
-  *         重复，因为 PathAdjust 是"按键步进 + 锁存解除"的一体语义，把它的
-  *         分支拆开比复制这 20 行更容易引入回归（PI 逻辑与参数不在本次改动内）。
-  */
+ * @brief 写入一路绝对目标转速（上位机链路入口）。
+ *
+ * @param[in] idx 路径索引（0=B，1=C）
+ * @param[in] rpm 目标转速（RPM），越界限幅到 0..60；锁存中的那一路直接忽略
+ * @note 与 App_MotorCtrl_PathAdjust 共用一套不变量：目标变化清保护累计、
+ *       0 显式停机（不解锁）、从 0 起转重设宽限起点并清 PID 积分。
+ *       两处必须同步修改，这是刻意保留的重复（拆分支比复制更易引入回归）。
+ */
 static void App_MotorCtrl_PathSetRpm(uint8_t idx, int16_t rpm)
 {
     App_MotorCtrl_Path_t *p = &s_motor_ctrl_path[idx];
@@ -862,13 +909,12 @@ static void App_MotorCtrl_PathSetRpm(uint8_t idx, int16_t rpm)
 }
 
 /**
-  * @brief  取走上位机链路的新目标并写进两路闭环（每拍一次，取值即清标记）。
-  * @param  无
-  * @retval 无
-  * @note   链路层在 STOP/超时/急停时会把目标清零并置"有变化"，所以这里
-  *         不需要另判使能：目标为 0 就走 PathStop。B/C 与左右的对应由
-  *         LINK_LEFT_IS_B 决定，未标定时按 B=左。
-  */
+ * @brief 取链路上位机新目标并写入两路闭环。
+ *
+ * @note 每拍一次，Link_TakeTarget 取值即清变化标记，无新目标直接返回。
+ *       B/C 与左右的对应由 LINK_LEFT_IS_B 决定，未标定时按 B=左；
+ *       目标为 0 由 App_MotorCtrl_PathSetRpm 内部走停机，此处不另判使能。
+ */
 static void App_MotorCtrl_LinkApply(void)
 {
     int32_t left_rpm;
@@ -897,10 +943,11 @@ static void App_MotorCtrl_LinkApply(void)
 /* --------------------------------------------------------------------------- */
 
 /**
-  * @brief  用当前生效的 Kp/Ki/Kd 重建两路 PID 实例（PID_Init 内部会清空积分）。
-  * @param  无
-  * @retval 1 = 重建成功；0 = 参数被 PID_Init 拒绝（调用方按致命错误处理）
-  */
+ * @brief 用当前生效的 Kp/Ki/Kd 重建两路 PID 实例。
+ *
+ * @return 1=两路均重建成功；0=参数被 PID_Init 拒绝（调用方按致命错误处理）
+ * @note PID_Init 内部清空积分，同时把 g_app_motor_ctrl_*_integral_x10 归零以保持快照一致。
+ */
 static uint8_t App_MotorCtrl_ApplyPi(void)
 {
     PID_Params_t param;
@@ -935,19 +982,14 @@ static uint8_t App_MotorCtrl_ApplyPi(void)
 /* --------------------------------------------------------------------------- */
 
 /**
-  * @brief  等到下一个 10 ms 节拍点（用 DWT 计时，不用 vTaskDelayUntil）。
-  *
-  * @note   为什么不用 vTaskDelayUntil：pdMS_TO_TICKS(10) 的精度取决于 tick，
-  *         实测 1 tick 可能远大于 1 ms（日志里 ms 与 tick_ms 的比值可看出），
-  *         于是「10 ms 一拍」变成 30~50 ms 一拍，直接把 30 ms 超限保护打爆，
-  *         连续三拍就锁存成 fault=2，电机永远起不来。
-  *         vTaskDelay(1) 每 tick 醒一次、用 DWT 判是否够一个周期，
-  *         粒度不够时也只是晚一个 tick，不会把周期放大成 tick 的整数倍。
-  *         DWT 与 PI 的 dt 用的是同一个时基，两者天然一致。
-  *
-  * @param  无
-  * @retval 无
-  */
+ * @brief 阻塞等到下一个 10 ms 控制节拍点。
+ *
+ * @note 用 DWT 计时而非 vTaskDelayUntil：tick 粒度可能远大于 1 ms，会把节拍
+ *       放大到 30~50 ms 并误触发 30 ms 超限保护。这里 vTaskDelay(1) 唤醒后用
+ *       DWT 判周期，粒度不足只晚一个 tick；落后超过 4 个周期则对齐当前时刻、
+ *       不补算漏掉的拍（g_app_motor_ctrl_resync_count 自增），等待上限 30 ms。
+ *       只在控制任务上下文调用，不能从中断调用。
+ */
 static void App_MotorCtrl_Pace(void)
 {
     static uint32_t s_anchor = 0U;
@@ -998,11 +1040,14 @@ static void App_MotorCtrl_Pace(void)
 /* --------------------------------------------------------------------------- */
 
 /**
-  * @brief  某一路的单拍闭环：停机判据 -> PI -> 限幅 -> 下发 -> 保护判据。
-  * @param  idx    路径索引
-  * @param  dt_us  本拍实测周期（us），DWT 测量，直接作为 PI 的 dt
-  * @retval 无
-  */
+ * @brief 一路的单拍闭环：停机判据 → PI → 限幅 → 下发 → 保护判据。
+ *
+ * @param[in] idx 路径索引（0=B，1=C）
+ * @param[in] dt_us 本拍实测周期（us，DWT 测量），直接作为 PI 的 dt
+ * @note 判定顺序固定：目标 0 → 已锁存 → 周期超限(>30000us) → 反馈无效 → PI →
+ *       限幅 → 下发 → 宽限后无反馈/反向，任一步可提前 return 且不一定下发。
+ *       只在 10 ms 控制任务上下文调用。
+ */
 static void App_MotorCtrl_PathCycle(uint8_t idx, uint32_t dt_us)
 {
     App_MotorCtrl_Path_t *p = &s_motor_ctrl_path[idx];
@@ -1148,10 +1193,12 @@ static void App_MotorCtrl_PathCycle(uint8_t idx, uint32_t dt_us)
 }
 
 /**
-  * @brief  读取某一路编码器并刷新转速/有效性快照。
-  * @param  idx  路径索引
-  * @retval 无
-  */
+ * @brief 读一路编码器并刷新转速与有效性快照。
+ *
+ * @param[in] idx 路径索引（0=B，1=C）
+ * @note 读取失败只清 sample_valid 并保留上次转速，不在此判故障（由闭环累计超时）；
+ *       对外的 rpm 经 App_MotorCtrl_Saturate16 限到 int16 范围。
+ */
 static void App_MotorCtrl_Sample(uint8_t idx)
 {
     App_MotorCtrl_Path_t *p = &s_motor_ctrl_path[idx];
@@ -1212,17 +1259,12 @@ static void App_MotorCtrl_Sample(uint8_t idx)
 /* --------------------------------------------------------------------------- */
 
 /**
-  * @brief  一个控制周期：按键 -> 两路采样 -> 两路各自的 PI 与保护。
-  * @param  dt_us  本拍实测周期（us），DWT 测量，直接作为 PI 的 dt
-  * @retval 无
-  */
-/**
-  * @brief  发布两路一致快照（控制拍末尾调用）。
-  * @param  无
-  * @retval 无
-  * @note   先在任务上下文把整块填好，再在临界区里一次性拷进发布区，
-  *         临界区里只做结构体赋值，不做浮点运算、不调驱动。
-  */
+ * @brief 把两路闭环结果整块发布为一致快照。
+ *
+ * @note 控制拍末尾调用。先在任务上下文填好本地副本，再在短临界区里一次性拷进
+ *       发布区并自增 seq；临界区内只做结构体赋值，不做浮点运算、不调驱动。
+ *       屏幕与遥测只读这份快照（T026-R05）。
+ */
 static void App_MotorCtrl_PublishSnapshot(void)
 {
     App_MotorCtrl_Snapshot_t    snap;
@@ -1258,10 +1300,12 @@ static void App_MotorCtrl_PublishSnapshot(void)
 }
 
 /**
-  * @brief  取电机两路的一致快照。
-  * @param  out  输出；NULL 时为空操作
-  * @retval 1 = 至少发布过一拍；0 = 尚未发布
-  */
+ * @brief 取电机两路的一致快照。
+ *
+ * @param[out] out 接收快照；为 NULL 时视为无效调用
+ * @return 1=至少发布过一拍；0=从未发布或 out 为 NULL
+ * @note 在临界区内整体拷贝，可跨任务调用，不能在中断里调用。
+ */
 uint8_t App_MotorCtrl_GetSnapshot(App_MotorCtrl_Snapshot_t *out)
 {
     uint8_t ready;
@@ -1280,14 +1324,12 @@ uint8_t App_MotorCtrl_GetSnapshot(App_MotorCtrl_Snapshot_t *out)
 }
 
 /**
- * @brief  执行一个控制周期：采样、PI 运算、输出与限幅
+ * @brief 执行一个完整控制周期：按键→采样→链路→两路闭环→发布。
  *
- * @param[in]     dt_us  本周期实际时长（微秒）
- *
- * @retval 无
- * @note   周期抖动由上层按实际 dt 补偿，不在本函数内等待。
+ * @param[in] dt_us 本拍实测周期（us，5000..30000 视为正常），直接作为 PI 的 dt
+ * @note 只由电机控制任务每拍调用一次，本任务是两路编码器的唯一读取者。
+ *       同路上下键同拍按下互相抵消；周期抖动由上层按实测 dt 补偿，本函数不等待。
  */
-
 static void App_MotorCtrl_ControlCycle(uint32_t dt_us)
 {
     TickType_t now_tick;
@@ -1369,10 +1411,13 @@ static void App_MotorCtrl_ControlCycle(uint32_t dt_us)
 /* --------------------------------------------------------------------------- */
 
 /**
-  * @brief  电机控制任务：10 ms 一拍双路闭环，100 ms 日志（默认关闭）。
-  * @param  pvParameters  FreeRTOS 任务参数，未使用
-  * @retval 无（不返回）
-  */
+ * @brief 电机控制任务主体：10 ms 一拍双路闭环，100 ms 日志（默认关闭）。
+ *
+ * @param[in] pvParameters FreeRTOS 任务参数，未使用
+ * @return 无（死循环，不返回）
+ * @note 启动时初始化 DWT 与两个编码器、重建 PI、显式下发 0 输出，并把时基起点
+ *       放在全部初始化之后；注意 EncoderC_Init 会关 JTAG-DP 只留 SWD。
+ */
 static void App_MotorCtrlTask(void *pvParameters)
 {
     uint32_t       dt_us;
@@ -1489,10 +1534,11 @@ static void App_MotorCtrlTask(void *pvParameters)
 /* --------------------------------------------------------------------------- */
 
 /**
-  * @brief  创建电机控制任务。
-  * @param  无
-  * @retval pdPASS = 创建成功；其它 = 失败（返回码另存于 g_app_motor_ctrl_create_ret）
-  */
+ * @brief 创建电机控制任务。
+ *
+ * @return pdPASS=创建成功；其它=失败（返回码另存于 g_app_motor_ctrl_create_ret）
+ * @note 在调度器启动前由 App_Tasks 统一调用一次。
+ */
 BaseType_t App_MotorCtrl_Create(void)
 {
     BaseType_t ret;

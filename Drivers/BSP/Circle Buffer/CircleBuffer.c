@@ -39,7 +39,7 @@
 /**
   * @brief  内部有效性判据：对象非空、已完成初始化、存储区有效且容量不小于 2。
   *  
-  * @param  cb  环形缓冲对象
+  * @param[in] cb  环形缓冲对象
   *   
   * @retval 1 = 对象可用；0 = 参数为空或未初始化
   */
@@ -58,9 +58,9 @@ static uint8_t cb_is_ready(const CircleBuffer_t *cb)
 /**
   * @brief  绑定存储区并初始化读写位置，容量小于 2 时拒绝初始化。
   *  
-  * @param  cb  环形缓冲对象
-  * @param  storage  外部提供的存储区
-  * @param  size  存储区字节数，须大于等于 2
+  * @param[in,out] cb  环形缓冲对象
+  * @param[in,out] storage  外部提供的存储区
+  * @param[in] size  存储区字节数，须大于等于 2
   *   
   * @retval 1 = 初始化成功；0 = 参数非法
   */
@@ -95,9 +95,8 @@ uint8_t CircleBuffer_Init(CircleBuffer_t *cb, uint8_t *storage, uint32_t size)
 /**
   * @brief  清空环形缓冲的读写位置，保留存储区。
   *  
-  * @param  cb  环形缓冲对象
+  * @param[in,out] cb  环形缓冲对象
   *   
-  * @retval 无
   */
 void CircleBuffer_Reset(CircleBuffer_t *cb)
 {
@@ -116,7 +115,7 @@ void CircleBuffer_Reset(CircleBuffer_t *cb)
 /**
   * @brief  查询已用字节数。
   *  
-  * @param  cb  环形缓冲对象
+  * @param[in] cb  环形缓冲对象
   *   
   * @retval 当前已写入未读出的字节数
   */
@@ -139,7 +138,7 @@ uint32_t CircleBuffer_GetUsed(const CircleBuffer_t *cb)
 /**
   * @brief  查询剩余可写字节数。
   *  
-  * @param  cb  环形缓冲对象
+  * @param[in] cb  环形缓冲对象
   *   
   * @retval 当前还能写入的字节数
   */
@@ -160,9 +159,9 @@ uint32_t CircleBuffer_GetFree(const CircleBuffer_t *cb)
 /**
   * @brief  把数据写入环形缓冲，空间不足时只写入能容纳的部分。
   *  
-  * @param  cb  环形缓冲对象
-  * @param  src  待写入数据
-  * @param  len  待写入字节数
+  * @param[in,out] cb  环形缓冲对象
+  * @param[in] src  待写入数据
+  * @param[in] len  待写入字节数
   *   
   * @retval 实际写入的字节数，可能小于 len
   */
@@ -217,9 +216,9 @@ uint32_t CircleBuffer_Write(CircleBuffer_t *cb, const uint8_t *src, uint32_t len
 /**
   * @brief  从环形缓冲取出数据，数据不足时只取出已有部分。
   *  
-  * @param  cb  环形缓冲对象
-  * @param  dst  接收数据的目标缓冲区
-  * @param  cap  目标缓冲区容量
+  * @param[in,out] cb  环形缓冲对象
+  * @param[out] dst  接收数据的目标缓冲区
+  * @param[in] cap  目标缓冲区容量
   *   
   * @retval 实际读出的字节数
   */
@@ -273,8 +272,8 @@ uint32_t CircleBuffer_Read(CircleBuffer_t *cb, uint8_t *dst, uint32_t cap)
 /**
   * @brief  取出一段连续可写区间，供调用方直接写入以避免二次拷贝。
   *  
-  * @param  cb  环形缓冲对象
-  * @param  span_len  输出参数，回填这段连续区间的可用长度
+  * @param[in,out] cb  环形缓冲对象
+  * @param[out] span_len  输出参数，回填这段连续区间的可用长度
   *   
   * @retval 连续可写区间的起址；无空间时返回 NULL
   */
@@ -315,8 +314,8 @@ uint8_t *CircleBuffer_GetWriteSpan(CircleBuffer_t *cb, uint32_t *span_len)
 /**
   * @brief  在直接写入连续区间后推进写指针。
   *  
-  * @param  cb  环形缓冲对象
-  * @param  len  本次实际写入并需要提交的字节数
+  * @param[in,out] cb  环形缓冲对象
+  * @param[in] len  本次实际写入并需要提交的字节数
   *   
   * @retval 1 = 提交成功；0 = 参数非法或长度越界
   */

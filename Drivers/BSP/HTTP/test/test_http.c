@@ -16,18 +16,18 @@
 #include "HttpClient.h"
 
 /* 用例计数：g_case 为当前用例号，g_pass/g_fail 累计断言结果 */
-static int g_case = 0;
-static int g_pass = 0;
-static int g_fail = 0;
+static int g_case = 0; /**< 当前用例号，Begin 里递增并打印 */
+static int g_pass = 0; /**< 累计通过的断言数 */
+static int g_fail = 0; /**< 累计失败的断言数，main 据此决定退出码 */
 
 /* 发送替身：记录客户端实际发出的请求字节 */
 static char     g_req[2048];
-static uint16_t g_req_len = 0U;
+static uint16_t g_req_len = 0U; /**< g_req 里已记录的请求字节数 */
 
 /* 正文替身：记录交付的正文；g_body_fail_after 用于构造 sink 拒绝场景 */
 static uint8_t  g_body[8192];
-static uint32_t g_body_len = 0U;
-static uint32_t g_body_fail_after = 0xFFFFFFFFUL;
+static uint32_t g_body_len = 0U; /**< g_body 里已交付的正文长度 */
+static uint32_t g_body_fail_after = 0xFFFFFFFFUL; /**< 交付到该长度后让 sink 返回 1，构造中止场景；0xFFFFFFFF 表示不中止 */
 
 static uint16_t SendStub(const uint8_t *data, uint16_t len);
 static uint8_t  BodySink(const uint8_t *data, uint16_t len);
@@ -37,14 +37,13 @@ static void     End(void);
 static void     FeedAll(const char *s);
 
 /**
- * @brief  测试替身：记录发出的请求字节
+ * @brief 发送替身：把请求字节追加到 g_req 并回报满额。
  *
- * @param[in]  data  待发送数据
- * @param[in]  len   长度
- *
- * @retval 恒等于 len（模拟全部发送成功）
+ * @param[in]  data 待发送的请求字节
+ * @param[in]  len  字节数
+ * @return 恒为 len，表示底层把请求全部吃下
+ * @note 模拟 AT 层发送成功；超出 g_req 容量的部分被丢弃，只影响后续断言。
  */
-
 static uint16_t SendStub(const uint8_t *data, uint16_t len)
 {
     if ((uint32_t)g_req_len + len <= sizeof(g_req))
@@ -56,14 +55,13 @@ static uint16_t SendStub(const uint8_t *data, uint16_t len)
 }
 
 /**
- * @brief  测试替身：把正文片段累积到缓冲区
+ * @brief 正文替身：把响应正文片段累积进 g_body。
  *
- * @param[in]  data  片段起点
- * @param[in]  len   片段长度
- *
- * @retval 1  继续；0  缓冲区满（用于制造 SINK_ABORT）
+ * @param[in]  data 正文片段起点
+ * @param[in]  len  片段字节数
+ * @return 0 继续接收；1 主动中止（解析器转 HTTP_RES_ERR_SINK）
+ * @note g_body_fail_after 决定从第几字节起返回 1，用于构造 sink 失败场景。
  */
-
 static uint8_t BodySink(const uint8_t *data, uint16_t len)
 {
     if (g_body_len >= g_body_fail_after)
@@ -79,13 +77,11 @@ static uint8_t BodySink(const uint8_t *data, uint16_t len)
 }
 
 /**
- * @brief  打印用例标题并复位计数
+ * @brief 打印用例标题，复位计数与解析器。
  *
- * @param[in]  name  用例名
- *
- * @retval 无
+ * @param[in]  name 用例名，打印在 "case NN" 之后
+ * @note 顺带清零 g_req/g_body、恢复 g_body_fail_after 并调用 Http_Reset()。
  */
-
 static void Begin(const char *name)
 {
     g_case++;
@@ -99,14 +95,12 @@ static void Begin(const char *name)
 }
 
 /**
- * @brief  断言并累计通过/失败数
+ * @brief 断言：失败时打印 [FAIL] 并累加 g_fail。
  *
- * @param[in]  cond  断言条件
- * @param[in]  what  断言说明
- *
- * @retval 无
+ * @param[in]  cond 断言条件，非 0 视为通过
+ * @param[in]  what 断言说明，失败时原样打印
+ * @note 不中断用例，只累计失败数；是唯一会写 g_pass 的地方。
  */
-
 static void Check(int cond, const char *what)
 {
     if (!cond)
@@ -121,35 +115,32 @@ static void Check(int cond, const char *what)
 }
 
 /**
- * @brief  打印本用例结果
+ * @brief 打印本用例的结束标记 "ok"。
  *
- * @retval 无
+ * @note 用例结尾无条件调用，断言失败时同样会打印，不能拿它当作通过标记。
  */
-
 static void End(void)
 {
     printf("  ok\n");
 }
 
 /**
- * @brief  把整段响应一次性喂入解析器
+ * @brief 把整段报文一次性喂给 Http_Feed。
  *
- * @param[in]  s  以 '\0' 结尾的报文文本
- *
- * @retval 无
+ * @param[in]  s 以 '\0' 结尾的响应文本，长度须小于 65536
+ * @note 只用于一次到位的喂入；逐字节场景直接循环调 Http_Feed。
  */
-
 static void FeedAll(const char *s)
 {
     Http_Feed((const uint8_t *)s, (uint16_t)strlen(s));
 }
 
 /**
- * @brief  主机自测入口（gcc 编译，不依赖 MCU）
+ * @brief 主机自测入口：跑完 16 个用例并汇总结果。
  *
- * @retval 0  全部用例通过；1  存在失败
+ * @return 0 全部通过；1 存在失败
+ * @note 进程内跑完即退出，不依赖 MCU 与外设；失败明细已在 Check 里逐条打印。
  */
-
 int main(void)
 {
     char     host[HTTP_HOST_MAX];

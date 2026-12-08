@@ -12,13 +12,12 @@
   */
 
 /**
- * @brief  初始化 A 路增量编码器（TIM4 编码器模式，PB6/PB7）
+ * @brief 初始化 A 路增量编码器（TIM4 编码器模式，PB6/PB7）。
  *
- * @retval 无
- * @note   本文件未编入 Demo.uvprojx；现行工程只使用 EncoderB.c(TIM4 PB6/PB7) 与
- *         EncoderC.c(TIM3 PA6/PA7)，此文件保留作旧接口参考。
+ * @note 配置 PB6/PB7 为 AF 上拉、TIM4 四倍频计数、输入滤波 ENC_INPUT_FILTER，
+ *       末尾用 DWT 建立私有测速基准；只清本模块状态，不动 DWT 和其他定时器。
+ *       本文件未编入 Demo.uvprojx，现行工程使用 EncoderB.c / EncoderC.c。
  */
-
 void EncoderA_Init(void)
 {
     GPIO_InitTypeDef      gpio;  /* PB6/PB7 引脚配置结构（两路编码器输入） */
@@ -74,13 +73,14 @@ void EncoderA_Init(void)
 }
 
 /**
- * @brief  读取 A 路编码器速度样本
+ * @brief 读取 A 路编码器速度样本。
  *
- * @param[out]     out  输出计数、方向与速度
- *
- * @retval 1 = 有新样本，0 = 距上次采样不足一个周期
+ * @param[out] out 采样结果：raw_count 计数器原始值、delta_count 带符号增量、
+ *                 elapsed_us 窗口时长（us）、rpm_x10 转速（0.1 rpm 单位）
+ * @return 1 产生新样本；0 未产生（out 为 NULL、时基未就绪、窗口不足或需重建基准）
+ * @note 首次调用或 DWT 刚就绪时只建基准不产生样本；间隔超过 ENC_RESYNC_US、
+ *       增量恰为半量程时丢弃本样本并重建基准；delta 为 0 也属有效零速样本。
  */
-
 uint8_t EncoderA_ReadSpeed(EncoderA_Data_t *out)
 {
     uint32_t now;         /* 本次采样时刻的 DWT 周期值 */

@@ -119,22 +119,22 @@ typedef char Iap_Meta_RecordSizeCheck_t[(sizeof(Iap_Meta_Record_t) == IAP_META_R
 
 /**
   * @brief  CRC32（IEEE 802.3：多项式 0xEDB88320，初值/末异或 0xFFFFFFFF）
-  * @param  data 数据首地址
-  * @param  len  字节数
+  * @param[in] data 数据首地址
+  * @param[in] len  字节数
   * @retval 校验值（与 Python binascii.crc32 一致）
   */
 uint32_t Iap_Meta_Crc32(const void *data, uint32_t len);
 
 /**
   * @brief  判断一条记录是否有效（magic + commit + CRC32 三者都过）
-  * @param  rec 记录指针
+  * @param[in] rec 记录指针
   * @retval 1 有效，0 无效
   */
 uint8_t Iap_Meta_IsValid(const Iap_Meta_Record_t *rec);
 
 /**
   * @brief  读取最新一条有效记录
-  * @param  out 输出记录，允许为 NULL（仅判存在）
+  * @param[out] out 输出记录，允许为 NULL（仅判存在）
   * @retval Iap_Meta_Status_t
   * @note   只读，不改 Flash；最坏扫描 64 KB，Boot 启动路径可直接调用
   */
@@ -142,7 +142,7 @@ Iap_Meta_Status_t Iap_Meta_Load(Iap_Meta_Record_t *out);
 
 /**
   * @brief  追加一条记录（自动填 magic/seq/commit/crc32）
-  * @param  rec 待写入记录（state/flags/image_len/... 由调用方填）
+  * @param[in] rec 待写入记录（state/flags/image_len/... 由调用方填）
   * @retval Iap_Meta_Status_t
   * @note   写完回读逐字节比对；槽满时整扇区擦除后从槽 0 重写
   */
@@ -171,21 +171,19 @@ Iap_Meta_Status_t Iap_Meta_Compact(void);
 
 /**
   * @brief  把状态字翻成短字符串，供 Boot 串口判读
-  * @param  state Iap_Meta_State_t 取值
+  * @param[in] state Iap_Meta_State_t 取值
   * @retval 常量字符串，未知值返回 "?"
   */
 const char *Iap_Meta_StateName(uint8_t state);
 
 /**
   * @brief  boot_try 接口（预留）：把最新记录的 boot_try 加 1
-  * @retval 无
   * @note   本轮不启用：等 APP 配套“启动确认”后再由 Boot 在跳转前调用。
   */
 void Iap_Meta_MarkBootTry(void);
 
 /**
   * @brief  healthy 接口（预留）：置健康位并记下当时序号
-  * @retval 无
   * @note   本轮不启用：APP 稳定运行后调用（见 User/APP/app_Boot.c）。
   */
 void Iap_Meta_MarkHealthy(void);

@@ -142,9 +142,9 @@ void App_Net_IsrNotify(void);
 
 /**
   * @brief  提交一帧待发布数据（任意任务上下文；拷进静态槽即返回，不阻塞）
-  * @param  topic 主题（≤ APP_NET_PUB_TOPIC_MAX-1，不含 CR/LF/引号）
-  * @param  data  payload（可为二进制，可含 CR/LF/"OK"）
-  * @param  len   长度（≤ APP_NET_PUB_PAYLOAD_MAX）
+  * @param[in] topic 主题（≤ APP_NET_PUB_TOPIC_MAX-1，不含 CR/LF/引号）
+  * @param[in] data  payload（可为二进制，可含 CR/LF/"OK"）
+  * @param[in] len   长度（≤ APP_NET_PUB_PAYLOAD_MAX）
   * @retval App_Net_PubResult_t
   * @note   单槽、不排队、不自动重放：控制命令丢了宁可让上层重发，也不在网络层
   *         制造看不见的重试队列（AT.5 要求）。

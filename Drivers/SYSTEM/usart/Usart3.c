@@ -89,15 +89,15 @@
 static uint8_t s_rx_dma_buf[USART3_DMA_BUF_SIZE] __attribute__((aligned(4))); /* DMA 循环缓冲 */
 static volatile uint16_t s_rx_pos = 0;      /* 上一次已搬走的 DMA 写位置 */
 static uint8_t s_fifo_storage[USART3_FIFO_SIZE];
-static CircleBuffer_t s_fifo;
-static uint8_t s_ready = 0;
+static CircleBuffer_t s_fifo;                /**< 接收环形缓冲实例：DMA 搬运后由任务读取 */
+static uint8_t s_ready = 0;                 /**< Init 完成后置 1；未初始化时收发接口直接返回失败 */
 
 static uint8_t s_tx_buf[USART3_TX_BUF_SIZE]; /* 发送环缓冲（任务写、中断读） */
 static volatile uint16_t s_tx_head = 0;      /* 写入位置 */
 static volatile uint16_t s_tx_tail = 0;      /* 读出位置 */
 static volatile uint16_t s_tx_used = 0;      /* 已占字节数：恒等于 (head + N - tail) % N */
 
-Usart3_Stats_t g_usart3_stats;
+Usart3_Stats_t g_usart3_stats; /**< 统计快照：收发计数、溢出与错误标志，Watch 可直接展开 */
 
 /* 私有函数原型 ----------------------------------------------------------- */
 static uint32_t Usart3_EnterCritical(void);
@@ -111,7 +111,6 @@ static void     Usart3_DmaRestart(void);
 /**
   * @brief  进入临界区：保存 PRIMASK 后关中断。
   *  
-  * @param  无
   *   
   * @retval 进入前的 PRIMASK，供退出时恢复
   */
@@ -125,9 +124,8 @@ static uint32_t Usart3_EnterCritical(void)
 /**
   * @brief  退出临界区并恢复进入前的中断状态。
   *  
-  * @param  primask  Usart3_EnterCritical 的返回值
+  * @param[in] primask  Usart3_EnterCritical 的返回值
   *   
-  * @retval 无
   */
 static void Usart3_ExitCritical(uint32_t primask)
 {
@@ -137,9 +135,7 @@ static void Usart3_ExitCritical(uint32_t primask)
 /**
   * @brief  清零全部统计计数。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 static void Usart3_ClearStats(void)
 {
@@ -157,7 +153,6 @@ static void Usart3_ClearStats(void)
 /**
   * @brief  由 DMA 剩余计数反算本项目前写入位置。
   *  
-  * @param  无
   *   
   * @retval 已写入的字节位置，异常时按 0 处理
   */
@@ -185,7 +180,6 @@ static uint16_t Usart3_DmaWritePos(void)
 /**
   * @brief  把 DMA 缓冲区中新增的字节搬进软件 FIFO，处理回绕与溢出。
   *  
-  * @param  无
   *   
   * @retval 1 = 本次有新数据；0 = 无新数据
   */
@@ -248,9 +242,7 @@ static uint8_t Usart3_MoveNewData(void)
 /**
   * @brief  清标志并重新装载 DMA，使接收从缓冲区头部继续。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 static void Usart3_DmaRestart(void)
 {
@@ -272,9 +264,8 @@ static void Usart3_DmaRestart(void)
 /**
   * @brief  配置 USART3（PB10/PB11）循环 DMA 接收与 TXE 中断发送。
   *  
-  * @param  baudrate  波特率，传 0 使用默认值
+  * @param[in] baudrate  波特率，传 0 使用默认值
   *   
-  * @retval 无
   */
 void Usart3_Init(uint32_t baudrate)
 {
@@ -394,7 +385,6 @@ void Usart3_Init(uint32_t baudrate)
 /**
   * @brief  查询串口是否已完成初始化。
   *  
-  * @param  无
   *   
   * @retval 1 = 已就绪；0 = 未初始化
   */
@@ -406,8 +396,8 @@ uint8_t Usart3_IsReady(void)
 /**
   * @brief  从软件 FIFO 取出接收数据，单次最多 USART3_READ_MAX 字节。
   *  
-  * @param  dst  接收缓冲区
-  * @param  cap  缓冲区容量
+  * @param[in,out] dst  接收缓冲区
+  * @param[in] cap  缓冲区容量
   *   
   * @retval 实际读出的字节数
   */
@@ -434,8 +424,8 @@ uint16_t Usart3_Read(uint8_t *dst, uint16_t cap)
 /**
   * @brief  把数据放入发送环并启动 TXE 中断发送，不阻塞。
   *  
-  * @param  src  待发送数据
-  * @param  len  待发送字节数
+  * @param[in] src  待发送数据
+  * @param[in] len  待发送字节数
   *   
   * @retval 实际放入发送环的字节数，小于 len 表示空间不足
   */
@@ -479,7 +469,6 @@ uint16_t Usart3_Write(const uint8_t *src, uint16_t len)
 /**
   * @brief  查询发送环中尚未发完的字节数。
   *  
-  * @param  无
   *   
   * @retval 待发送字节数
   */
@@ -491,9 +480,8 @@ uint16_t Usart3_TxPending(void)
 /**
   * @brief  读取接收/发送统计与当前 FIFO 占用量。
   *  
-  * @param  stats  输出结构，回填统计副本
+  * @param[out] stats  输出结构，回填统计副本
   *   
-  * @retval 无
   */
 void Usart3_GetStats(Usart3_Stats_t *stats)
 {
@@ -514,9 +502,7 @@ void Usart3_GetStats(Usart3_Stats_t *stats)
 /**
   * @brief  在临界区内清零全部接收/发送统计。
   *  
-  * @param  无
   *   
-  * @retval  无
   */
 void Usart3_ResetStats(void)
 {
@@ -530,7 +516,6 @@ void Usart3_ResetStats(void)
 /**
   * @brief  USART3 与 DMA1_Stream1 共用的中断处理：搬数据、清标志、维护发送环。
   *  
-  * @param  无
   *   
   * @retval  1 = 收到新数据（需要唤醒任务）；0 = 无新数据。
   */

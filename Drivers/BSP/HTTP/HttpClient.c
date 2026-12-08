@@ -27,35 +27,49 @@
 #include "HttpClient.h"
 
 /* 私有状态 --------------------------------------------------------------- */
+/** 字节发送回调；Http_Init 绑定，0 = 未绑定（发请求直接失败） */
 static Http_SendFn_t  s_send  = 0;
+/** 正文片段回调；0 = 不交付，只累计字节数 */
 static Http_BodyFn_t  s_body  = 0;
 
+/** 解析器状态（Http_State_t 枚举），上电为 IDLE */
 static Http_State_t   s_state  = HTTP_ST_IDLE;
+/** 本次请求结果码；未收尾时为 HTTP_RES_NONE */
 static Http_Result_t  s_result = HTTP_RES_NONE;
 
+/** 已解析的 HTTP 状态码，范围 100..599；0 = 尚未解析到 */
 static uint16_t s_code = 0U;
-static int32_t  s_remain = -1;        /* 定长正文剩余；-1 = 未知（靠断开或 chunked） */
+/** 定长正文剩余字节；-1 = 未知（靠断开连接或 chunked 收尾） */
+static int32_t  s_remain = -1;
+/** 当前 chunk 尚未消费的字节数，单位字节 */
 static uint32_t s_chunk_remain = 0U;
+/** 1 = 响应带 Transfer-Encoding: chunked；0 = 按定长或断开处理 */
 static uint8_t  s_chunked = 0U;
+/** 已交付正文累计字节数，用于与 Content-Length 对账 */
 static uint32_t s_body_bytes = 0U;
 
+/** 状态行与头行缓冲，'\0' 结尾，最大 HTTP_LINE_MAX 字节 */
 static char     s_line[HTTP_LINE_MAX];
+/** 行缓冲有效长度，单位字节，范围 0..HTTP_LINE_MAX-1 */
 static uint16_t s_line_len = 0U;
+/** 1 = 本行已超长，丢弃到行尾后统一报 ERR_LINE */
 static uint8_t  s_line_overflow = 0U;
 
+/** 3xx 响应的 Location 值，'\0' 结尾，超长截断 */
 static char     s_location[HTTP_LOCATION_MAX];
+/** 累计统计：收发字节、行数、chunk 数、重定向与正文长度 */
 static Http_Stats_t s_stats;
 
+/** GET 请求组包缓冲，含全部头与结尾空行 */
 static char     s_req[HTTP_REQUEST_MAX];
 
 /* 小工具 ----------------------------------------------------------------- */
 /**
- * @brief  判断是否为 HTTP 行内空白字符
+ * @brief  判断字符是否为行内空白（空格或制表符）。
  *
  * @param[in]  ch  待判断字符
- *
- * @retval 1  空格 / 制表 / CR / LF
- * @retval 0  其他
+ * @return 1 = 空格或 '\t'；0 = 其他
+ * @note   只认空格与制表符；CR/LF 由行解析单独处理。
  */
 static uint8_t Http_IsSpace(char ch)
 {
@@ -63,13 +77,11 @@ static uint8_t Http_IsSpace(char ch)
 }
 
 /**
- * @brief  就地去除字符串首尾空白
+ * @brief  就地去掉字符串首尾空白并返回有效起点。
  *
- * 直接改写缓冲区：首个非空白前移、尾部空白写 '\0'，不分配内存。
- *
- * @param[in,out]  s  以 '\0' 结尾的字符串
- *
- * @retval 指向首个非空白字符的指针（全空白时指向结尾 '\0'）
+ * @param[in,out]  s  以 '\0' 结尾的字符串，内容被就地修改
+ * @return 指向首个非空白字符的指针；全空白时指向结尾 '\0'
+ * @note   不分配内存，尾部空白直接写 '\0'。
  */
 static char *Http_Trim(char *s)
 {
@@ -89,14 +101,12 @@ static char *Http_Trim(char *s)
 }
 
 /**
- * @brief  比较头字段名（不要求待比较串以 '\0' 结尾）
+ * @brief  按长度比较头字段名，ASCII 大小写不敏感。
  *
- * @param[in]  name  字段名起点（来自接收缓冲，非 '\0' 结尾）
- * @param[in]  len   字段名长度
- * @param[in]  want  期望的字段名（'\0' 结尾，ASCII 大小写不敏感）
- *
- * @retval 1  长度一致且忽略大小写相等
- * @retval 0  不等
+ * @param[in]  name  字段名起点，来自接收缓冲，可非 '\0' 结尾
+ * @param[in]  len   字段名长度，单位字节
+ * @param[in]  want  期望的字段名，'\0' 结尾
+ * @return 1 = 长度一致且忽略大小写相等；0 = 不等
  */
 static uint8_t Http_NameEq(const char *name, uint16_t len, const char *want)
 {
@@ -122,13 +132,11 @@ static uint8_t Http_NameEq(const char *name, uint16_t len, const char *want)
 }
 
 /**
- * @brief  子串包含判断（ASCII 大小写不敏感）
+ * @brief  子串包含判断，ASCII 大小写不敏感。
  *
  * @param[in]  hay     被搜索的 '\0' 结尾串
  * @param[in]  needle  待查找的 '\0' 结尾串
- *
- * @retval 1  包含
- * @retval 0  不包含或参数为空
+ * @return 1 = 包含；0 = 不包含、needle 为空或 hay 更短
  */
 static uint8_t Http_ContainsI(const char *hay, const char *needle)
 {
@@ -167,13 +175,11 @@ static uint8_t Http_ContainsI(const char *hay, const char *needle)
 }
 
 /**
- * @brief  十进制无符号数解析
+ * @brief  解析十进制无符号 32 位整数。
  *
- * @param[in]  s    以 '\0' 结尾的数字串
- * @param[out] out  解析结果
- *
- * @retval 1  成功
- * @retval 0  空串、含非数字或溢出
+ * @param[in]  s    以 '\0' 结尾的数字串，允许前导空格与制表符
+ * @param[out] out  解析结果，仅在返回 1 时写出
+ * @return 1 = 成功；0 = 无数字或数值溢出（> 4294967295）
  */
 static uint8_t Http_ParseU32(const char *s, uint32_t *out)
 {
@@ -203,12 +209,11 @@ static uint8_t Http_ParseU32(const char *s, uint32_t *out)
 }
 
 /**
- * @brief  置为终态并回调一次结果
+ * @brief  置终态并记录本次请求结果码。
  *
- * @param[in]  result  终态（OK / HTTP_ERROR / TOO_LARGE / SINK_ABORT …）
- *
- * @retval 无
- * @note   已处于终态时直接返回，保证 result 回调只触发一次。
+ * @param[in]  result  终态结果码（OK / REDIRECT / HTTP_ERROR / ERR_*）
+ * @note   每次调用都会覆盖结果码，因此各收尾路径只走一次；REDIRECT 与 HTTP_ERROR
+ *         落 DONE（上层据状态码与 Location 处理），其余非 OK 值落 ERROR。
  */
 static void Http_Finish(Http_Result_t result)
 {
@@ -231,8 +236,11 @@ static void Http_Finish(Http_Result_t result)
 }
 
 /**
-  * @brief  按状态码落结果（正文已经收完时调用）
-  */
+ * @brief  按已解析的状态码落最终结果（正文已收完时调用）。
+ *
+ * @note   2xx 记成功；3xx 累加 redirects 并在有 Location 时记重定向，否则记 HTTP 错误；
+ *         其余一律记 HTTP 错误。
+ */
 static void Http_FinishByCode(void)
 {
     if ((s_code >= 200U) && (s_code < 300U))
@@ -251,13 +259,13 @@ static void Http_FinishByCode(void)
 }
 
 /**
- * @brief  把正文片段交给上层 sink
+ * @brief  把一段正文交给上层 sink 并累计字节数。
  *
- * @param[in]  data  片段起点
- * @param[in]  len   片段长度
- *
- * @retval 1  继续接收
- * @retval 0  sink 拒绝或未注册，调用方据此中止为 SINK_ABORT
+ * @param[in]  data  正文片段起点
+ * @param[in]  len   片段长度，单位字节
+ * @return 1 = 本轮接收需要中止（len 为 0，或 sink 返回非 0 并已落 ERR_SINK）；
+ *         0 = 已交付，可继续接收
+ * @note   sink 未注册时只累计字节数、不交付。
  */
 static uint8_t Http_Sink(const uint8_t *data, uint16_t len)
 {
@@ -280,8 +288,12 @@ static uint8_t Http_Sink(const uint8_t *data, uint16_t len)
 
 /* 头部处理 --------------------------------------------------------------- */
 /**
-  * @brief  解析一行响应头（名字大小写不敏感），只认本工程用到的四个
-  */
+ * @brief  解析一行响应头，只取本工程用到的四个字段。
+ *
+ * @note   识别 content-length、transfer-encoding: chunked、content-range（换算本次正文长度）
+ *         与 location；字段名不区分大小写，缺冒号或数值非法落 ERR_HEADER。
+ *         其余字段只计入 headers 统计后忽略。
+ */
 static void Http_ParseHeader(void)
 {
     char   *p = s_line;
@@ -357,8 +369,11 @@ static void Http_ParseHeader(void)
 }
 
 /**
-  * @brief  空行：头结束，决定接下来进正文还是直接结束
-  */
+ * @brief  空行到达时决定进正文还是直接收尾。
+ *
+ * @note   1xx 丢弃已收头回到 STATUS；204/304 直接落结果；3xx 记重定向；
+ *         chunked 进 CHUNK_SIZE；Content-Length 为 0 直接收尾；其余进 BODY。
+ */
 static void Http_HeadersDone(void)
 {
     if ((s_code >= 100U) && (s_code < 200U))
@@ -398,8 +413,12 @@ static void Http_HeadersDone(void)
 
 /* 行处理 ---------------------------------------------------------------- */
 /**
-  * @brief  一行收完：按当前状态分派
-  */
+ * @brief  一行收完后按当前状态分派处理。
+ *
+ * @note   行超长统一在此报 ERR_LINE；STATUS 校验 "HTTP/" 前缀与 100..599 状态码；
+ *         HEADERS 分派空行与字段解析；CHUNK_SIZE 解析十六进制块长；TRAILER 收空行后收尾。
+ *         返回前清空行缓冲长度。
+ */
 static void Http_OnLine(void)
 {
     s_line[s_line_len] = '\0';
@@ -516,13 +535,11 @@ static void Http_OnLine(void)
 
 /* 公有接口 --------------------------------------------------------------- */
 /**
- * @brief  绑定发送与正文回调
+ * @brief  绑定发送与正文回调并复位解析器。
  *
- * @param[in]  send  字节发送函数（返回实际发送长度）
- * @param[in]  body  正文片段回调（返回 0 表示中止）
- *
- * @retval 无
- * @note   两个回调都不得为 0；本模块不持有任何动态内存。
+ * @param[in]  send  字节发送函数，返回实际发送长度
+ * @param[in]  body  正文片段回调，返回非 0 表示中止；传 0 表示只计数不交付
+ * @note   本模块不持有动态内存；重复调用会重新绑定并清空状态与统计。
  */
 void Http_Init(Http_SendFn_t send, Http_BodyFn_t body)
 {
@@ -532,8 +549,9 @@ void Http_Init(Http_SendFn_t send, Http_BodyFn_t body)
 }
 
 /**
-  * @brief  复位解析器（保留回调绑定）
-  */
+ * @brief  复位解析器与统计，保留回调绑定。
+ *
+ */
 void Http_Reset(void)
 {
     s_state = HTTP_ST_IDLE;
@@ -551,13 +569,11 @@ void Http_Reset(void)
 }
 
 /**
- * @brief  通知传输层已断开，收尾状态机
+ * @brief  通知传输层已断开并收尾状态机。
  *
- * @note   用在没有 Content-Length 的响应上：正文靠连接关闭判断结束。
- *         正在收定长/ chunked 正文却提前断开，按 HTTP_RES_ERR_ABORTED 记，
- *         避免把半截镜像当成完整镜像交给 flash 写入。
- * @note   已处于 DONE / ERROR / IDLE 时直接返回，重复调用无副作用。
- * @retval 无
+ * @note   用于无 Content-Length 的响应：正文靠连接关闭判定结束。
+ *         定长或 chunked 正文未收完就断开记 ERR_ABORTED，避免半截镜像被当成完整镜像。
+ *         IDLE/DONE/ERROR 下调用无副作用。
  */
 void Http_EndOfStream(void)
 {
@@ -592,17 +608,16 @@ void Http_EndOfStream(void)
 }
 
 /**
- * @brief  解析 http:// URL
+ * @brief  解析 http:// URL 的 host、port 与 path。
  *
- * @param[in]  url       以 '\0' 结尾的 URL
- * @param[out] host      主机名输出缓冲
- * @param[in]  host_cap  host 容量（含结尾 '\0'）
- * @param[out] port      端口（缺省填 80）
- * @param[out] path      路径输出缓冲（含前导 '/'）
- * @param[in]  path_cap  path 容量（含结尾 '\0'）
- *
- * @retval 1  解析成功
- * @retval 0  非 http:// 前缀（含 https）、缓冲不足或主机为空
+ * @param[in]  url       以 '\0' 结尾的 URL，支持 http:// 前缀或裸主机名
+ * @param[out] host      主机名输出缓冲，写成 '\0' 结尾串
+ * @param[in]  host_cap  host 容量（含结尾 '\0'），至少 2
+ * @param[out] port      端口输出，缺省写 80，有效范围 1..65535
+ * @param[out] path      路径输出缓冲，至少写入 "/"，含前导 '/'
+ * @param[in]  path_cap  path 容量（含结尾 '\0'），至少 2
+ * @return 1 = 解析成功；0 = 是 https、缓冲不足、主机为空、端口非法或路径超长
+ * @note   超长一律拒绝不截断；"host?a=b" 这种没有路径的形式不支持。
  */
 uint8_t Http_ParseUrl(const char *url, char *host, uint16_t host_cap,
                       uint16_t *port, char *path, uint16_t path_cap)
@@ -686,15 +701,14 @@ uint8_t Http_ParseUrl(const char *url, char *host, uint16_t host_cap,
 }
 
 /**
- * @brief  组 GET 请求并通过 send 回调发出
+ * @brief  组 GET 请求并通过 send 回调整帧发出。
  *
- * @param[in]  host   主机名（已由 Http_ParseUrl 解析）
- * @param[in]  port   端口
- * @param[in]  path   路径（含前导 '/'）
- * @param[in]  extra  追加头（可为 0，形如 "Range: bytes=0-\r\n"）
- *
- * @retval 1  请求已完整发出，进入接收状态
- * @retval 0  请求行/头超长或 send 回调未就绪
+ * @param[in]  host   主机名，非空，长度 < HTTP_HOST_MAX
+ * @param[in]  port   端口，等于 80 时 Host 头不带端口号
+ * @param[in]  path   请求路径，含前导 '/'；NULL 或空串按 "/" 处理
+ * @param[in]  extra  追加头文本，可为 0；每行自带 CRLF，末尾缺 CRLF 会自动补
+ * @return 1 = 请求已发完，进入接收状态；0 = 回调未绑定、参数非法、组包超长或发送失败
+ * @note   固定 Connection: close，无长度头时可靠断开收尾；失败时已落对应 ERR_* 结果。
  */
 uint8_t Http_StartGet(const char *host, uint16_t port, const char *path,
                       const char *extra)
@@ -801,15 +815,12 @@ uint8_t Http_StartGet(const char *host, uint16_t port, const char *path,
 }
 
 /**
- * @brief  输入接收到的字节流
+ * @brief  把收到的字节流喂给解析状态机。
  *
- * 按行推进状态机；正文按 Content-Length / chunked 计量后经 Http_Sink 交付。
- *
- * @param[in]  data  数据起点
- * @param[in]  len   数据长度（可为 1 字节）
- *
- * @retval 无
- * @note   可在 UART 回调或 +IPD 交付点直接调用；已终态时丢弃数据。
+ * @param[in]  data  数据起点，NULL 时忽略
+ * @param[in]  len   数据长度，单位字节，0 时忽略
+ * @note   可在 UART 回调或 +IPD 交付点直接调用；IDLE/DONE/ERROR 状态下丢弃数据。
+ *         定长正文与 chunk 数据整块直送 sink，绝不逐字节做文本匹配。
  */
 void Http_Feed(const uint8_t *data, uint16_t len)
 {
@@ -915,9 +926,9 @@ void Http_Feed(const uint8_t *data, uint16_t len)
 }
 
 /**
- * @brief  查询当前状态机状态
+ * @brief  查询解析器当前状态。
  *
- * @retval 当前状态（IDLE / SEND_REQ / WAIT_HDR / BODY …）
+ * @return 当前状态枚举（IDLE、REQUESTED、STATUS、HEADERS、BODY、CHUNK 各态、TRAILER、DONE、ERROR）
  */
 Http_State_t Http_State(void)
 {
@@ -925,69 +936,62 @@ Http_State_t Http_State(void)
 }
 
 /**
- * @brief  查询本次请求结果
+ * @brief  查询本次请求的结果码。
  *
- * @retval 结果码；未结束时为 HTTP_RESULT_NONE
+ * @return 结果码；尚未收尾时为 HTTP_RES_NONE
  */
-
 Http_Result_t Http_Result(void)
 {
     return s_result;
 }
 
 /**
- * @brief  查询 HTTP 状态码
+ * @brief  查询已解析的 HTTP 状态码。
  *
- * @retval 状态码（如 200/206/302/404）；未解析到时为 0
+ * @return 状态码（如 200/206/302/404）；未解析到状态行时为 0
  */
-
 uint16_t Http_Code(void)
 {
     return s_code;
 }
 
 /**
- * @brief  查询 Content-Length / Content-Range 给出的总长度
+ * @brief  查询 Content-Length 或 Content-Range 给出的正文长度。
  *
- * @retval >=0  已知长度（无长度头时返回 -1）
- * @retval -1   未知，靠断开连接收尾
+ * @return >= 0 本次正文字节数；-1 未知（靠连接关闭或 chunked 收尾）
  */
-
 int32_t Http_ContentLength(void)
 {
     return s_remain;
 }
 
 /**
- * @brief  查询已交付的正文字节数
+ * @brief  查询已交付给 sink 的正文字节数。
  *
- * @retval 累计字节数（用于与 Content-Length 对账、判超限）
+ * @return 累计字节数，用于与 Content-Length 对账、判超限
  */
-
 uint32_t Http_BodyBytes(void)
 {
     return s_body_bytes;
 }
 
 /**
- * @brief  查询 3xx 响应的 Location
+ * @brief  查询 3xx 响应的 Location。
  *
- * @retval 指向内部缓冲的 '\0' 结尾串；无 Location 时返回 ""
+ * @return 指向内部缓冲的 '\0' 结尾串；无 Location 时返回空串
+ * @note   缓冲在下一次 Http_Reset 或 Http_StartGet 前有效。
  */
-
 const char *Http_Location(void)
 {
     return s_location;
 }
 
 /**
- * @brief  结果码转可读名字
+ * @brief  把结果码转成可读中文名。
  *
  * @param[in]  result  结果码
- *
- * @retval 常量字符串（不分配、不释放）
+ * @return 常量字符串，不分配不释放；未知码返回 "未知"
  */
-
 const char *Http_ResultName(Http_Result_t result)
 {
     switch (result)
@@ -1010,13 +1014,10 @@ const char *Http_ResultName(Http_Result_t result)
 }
 
 /**
- * @brief  读取累计统计
+ * @brief  读取累计统计的副本。
  *
- * @param[out] out  统计结构（头行数、正文字节、chunk 数、错误数等）
- *
- * @retval 无
+ * @param[out]  out  统计结构指针，NULL 时忽略
  */
-
 void Http_GetStats(Http_Stats_t *out)
 {
     if (out != 0)

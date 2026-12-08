@@ -176,12 +176,12 @@ typedef struct
 /* 模块内变量                                                                   */
 /* --------------------------------------------------------------------------- */
 
-TaskHandle_t      g_app_telemetry_task = NULL;
-TaskHandle_t      g_app_telemetry_dht_task = NULL;           /* 独立 DHT11 采集任务 */
-volatile uint32_t g_app_telemetry_seq = 0U;
-volatile uint32_t g_app_telemetry_stack_min = 0U;
-char              g_app_telemetry_boot_id[TLM_BOOT_ID_MAX] = "0000000000000000";
-uint8_t           g_app_telemetry_rng_ok = 0U;              /* 1 = boot_id 用到了片内 RNG */
+TaskHandle_t      g_app_telemetry_task = NULL;                 /**< 遥测主任务句柄，NULL = 未创建 */
+TaskHandle_t      g_app_telemetry_dht_task = NULL;           /**< 独立 DHT11 采集任务句柄，NULL = 未创建 */
+volatile uint32_t g_app_telemetry_seq = 0U;                    /**< 遥测帧序号，每发布一帧自增 */
+volatile uint32_t g_app_telemetry_stack_min = 0U;              /**< 主任务栈高水位（字节） */
+char              g_app_telemetry_boot_id[TLM_BOOT_ID_MAX] = "0000000000000000"; /**< 本次上电 ID（16 字符十六进制），供云端去重 */
+uint8_t           g_app_telemetry_rng_ok = 0U;              /**< 1 = boot_id 用到了片内 RNG，0 = 退化为软件随机 */
 
 static App_Telemetry_Stats_t s_stats;                        /* 运行统计 */
 static uint8_t   s_inited = 0U;                              /* 1 = Init 已执行 */
@@ -271,7 +271,6 @@ static void       Tlm_DhtTask(void *arg);
 /**
   * @brief  取当前 tick 计数，作为超时与节拍的统一时基。
   *
-  * @param  无
   *   
   * @retval 当前系统 tick（1 tick = 1 ms）
   */
@@ -283,8 +282,8 @@ static TickType_t Tlm_Now(void)
 /**
   * @brief  32 位 FNV-1a 哈希，用于把 UID 与上电周期计数压成 boot_id。
   *
-  * @param  data  参与哈希的字节
-  * @param  len   字节数
+  * @param[in] data  参与哈希的字节
+  * @param[in] len   字节数
   *   
   * @retval 哈希结果
   */
@@ -305,7 +304,6 @@ static uint32_t Tlm_Hash32(const uint8_t *data, uint32_t len)
 /**
   * @brief  在 RTC 备份域里把"启动计数"加一，得到本次启动的序号。
   *
-  * @param  无
   *   
   * @retval 本次启动的计数（首次启动或备份域掉电后为 1）
   */
@@ -338,8 +336,8 @@ static uint32_t Tlm_BumpBootCount(void)
 /**
   * @brief  用片内 RNG 取随机数（寄存器直连，不依赖库文件 stm32f4xx_rng.c 是否参与编译）。
   *
-  * @param  dst    输出缓冲，按需写 dst[0..count-1]
-  * @param  count  需要的 32 位字个数（1 或 2）
+  * @param[out] dst    输出缓冲，按需写 dst[0..count-1]
+  * @param[in] count  需要的 32 位字个数（1 或 2）
   *   
   * @retval 实际取到的字数；0 = DWT 未就绪 / 超时 / 种子错误
   *
@@ -410,9 +408,7 @@ static uint8_t Tlm_ReadRng(uint32_t *dst, uint8_t count)
 /**
   * @brief  生成本次启动的 boot_id（16 位十六进制），网络重连时不再改变。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 static void Tlm_MakeBootId(void)
 {
@@ -482,11 +478,10 @@ static void Tlm_MakeBootId(void)
 /**
   * @brief  有界字符串拷贝，保证目标以 0 结尾。
   *
-  * @param  dst  目标缓冲
-  * @param  cap  目标容量（含结束符）
-  * @param  src  源字符串
+  * @param[out] dst  目标缓冲
+  * @param[in] cap  目标容量（含结束符）
+  * @param[in] src  源字符串
   *   
-  * @retval 无
   */
 static void Tlm_CopyStr(char *dst, uint32_t cap, const char *src)
 {
@@ -510,9 +505,7 @@ static void Tlm_CopyStr(char *dst, uint32_t cap, const char *src)
 /**
   * @brief  从订阅主题 devices/{id}/ack 反推 device_id，并拼出上报与状态主题。
   *
-  * @param  无
   *   
-  * @retval 无
   */
 static void Tlm_ParseTopics(void)
 {
@@ -551,9 +544,9 @@ static void Tlm_ParseTopics(void)
 /**
   * @brief  把整数限制在闭区间内。
   *
-  * @param  v   原值
-  * @param  lo  下限
-  * @param  hi  上限
+  * @param[in] v   原值
+  * @param[in] lo  下限
+  * @param[in] hi  上限
   *   
   * @retval 限制后的值
   */
@@ -573,7 +566,7 @@ static int32_t Tlm_Clamp(int32_t v, int32_t lo, int32_t hi)
 /**
   * @brief  把 0.1 RPM 定点值换算成协议要求的整数 r/min。
   *
-  * @param  rpm_x10  0.1 RPM 定点值
+  * @param[in] rpm_x10  0.1 RPM 定点值
   *   
   * @retval 整数 r/min（负值表示反转）
   */
@@ -597,7 +590,7 @@ static int32_t Tlm_RpmFromX10(int16_t rpm_x10)
 /**
   * @brief  把带符号占空比换算成协议要求的 0..100（方向由 rpm 符号表达）。
   *
-  * @param  duty  -100..100 的占空比
+  * @param[in] duty  -100..100 的占空比
   *   
   * @retval 0..100 的占空比
   */
@@ -616,9 +609,9 @@ static int32_t Tlm_PwmFromDuty(int16_t duty)
 /**
   * @brief  把角度（度）换算成 0.1° 定点整数并限制范围。
   *
-  * @param  deg  角度，单位度
-  * @param  lo   定点下限
-  * @param  hi   定点上限
+  * @param[in] deg  角度，单位度
+  * @param[in] lo   定点下限
+  * @param[in] hi   定点上限
   *   
   * @retval 0.1° 定点整数
   */
@@ -642,7 +635,7 @@ static int32_t Tlm_AngleX10(float deg, int32_t lo, int32_t hi)
 /**
   * @brief  把航向角归一化到 0..3600（0.1°）。
   *
-  * @param  deg  航向角，单位度，可为负值或超过 360
+  * @param[in] deg  航向角，单位度，可为负值或超过 360
   *   
   * @retval 0..3600 的 0.1° 定点值
   */
@@ -700,22 +693,12 @@ static int Tlm_Append(char *buf, uint32_t cap, int used, const char *fmt, ...)
 /* --------------------------------------------------------------------------- */
 
 /**
-  * @brief  读一次 DHT11 并刷新缓存；失败立即置 dht_ok=0，不把旧值当新值上报。
-  *
-  * @param  now  当前 tick
-  *   
-  * @retval 无
-  */
-/**
-  * @brief  事务轮询回调：让出 CPU 一个 tick。
-  *
-  * @param  ms  让出的毫秒数（驱动固定传 1）
-  *   
-  * @retval 无
-  *
-  * @note   物理时序由 TIM6（起始 20 ms 硬件释放）与 EXTI9（40 bit 边沿捕获）
-  *         保证，这里只负责让出 CPU，不忙等、不挂起调度器（T026-R01/R03）。
-  */
+ * @brief 事务轮询回调：让出 CPU 一个 tick。
+ *
+ * @param[in]  ms  让出的毫秒数，0 按 1 ms 处理（驱动固定传 1）
+ * @note 物理时序由 TIM6（起始 20 ms 硬件释放）与 EXTI9（40 bit 边沿捕获）
+ *       保证，这里只负责让出 CPU，不忙等、不挂起调度器（T026-R01/R03）。
+ */
 static void Tlm_DhtWaitMs(uint32_t ms)
 {
     if (ms == 0U)
@@ -729,9 +712,8 @@ static void Tlm_DhtWaitMs(uint32_t ms)
 /**
   * @brief  读一次 DHT11，成功/失败都写进统计与共享缓存（独立任务调用）。
   *
-  * @param  now  当前 tick
+  * @param[in] now  当前 tick
   *   
-  * @retval 无
   */
 static void Tlm_ReadDht(TickType_t now)
 {
@@ -804,10 +786,9 @@ static void Tlm_ReadDht(TickType_t now)
 /**
   * @brief  采集一次完整快照：电机、温湿度、姿态（全部只读，不触发任何采样）。
   *
-  * @param  out  输出快照
-  * @param  now  当前 tick
+  * @param[out] out  输出快照
+  * @param[in] now  当前 tick
   *   
-  * @retval 无
   */
 static void Tlm_Collect(Tlm_Sample_t *out, TickType_t now)
 {
@@ -913,7 +894,7 @@ static void Tlm_Collect(Tlm_Sample_t *out, TickType_t now)
   * @note   直接截断会系统性偏小半个微度（约 5 cm）并且能在地图上看出来是固定偏置，
   *         所以这里加 0.5 再取整；上报与位移判据必须用同一个函数，否则抖动会误触发补发。
   *
-  * @param  deg  十进制度
+  * @param[in] deg  十进制度
   *
   * @retval 微度整数
   */
@@ -933,9 +914,8 @@ static int32_t Tlm_DegToUdeg(double deg)
   *            下发，地图会把它画到几内亚湾（0°N 0°E），比不发更糟；
   *         2) 微度/厘米/毫度都在 int32 范围内（±180e6 / ±2.1e9）。
   *
-  * @param  out  输出快照
+  * @param[out] out  输出快照
   *
-  * @retval 无
   */
 static void Tlm_CollectGps(Tlm_Sample_t *out)
 {
@@ -1081,10 +1061,10 @@ static int Tlm_BuildTelemetry(const Tlm_Sample_t *s, uint32_t seq, uint32_t upti
 /**
   * @brief  拼一条状态心跳（发往 devices/{id}/status），可不带传感器字段。
   *
-  * @param  seq       本条报文的序号
-  * @param  uptime_s  开机秒数
-  * @param  buf       输出缓冲
-  * @param  cap       缓冲容量（含结束符）
+  * @param[in] seq       本条报文的序号
+  * @param[in] uptime_s  开机秒数
+  * @param[out] buf       输出缓冲
+  * @param[in] cap       缓冲容量（含结束符）
   *   
   * @retval 报文长度；-1 表示超长或失败
   */
@@ -1116,7 +1096,7 @@ static int Tlm_BuildHeartbeat(uint32_t seq, uint32_t uptime_s, char *buf, uint32
   *         约 11 cm，经度还要乘 cos(lat)），而且静止时定位抖动会误触发补发；
   *         先把固定周期与单槽调度跑稳，再加按米的位移触发。
   *
-  * @param  uptime_s  真实 RTOS 开机秒数（`Tlm_Now()/configTICK_RATE_HZ`），
+  * @param[in] uptime_s  真实 RTOS 开机秒数（`Tlm_Now()/configTICK_RATE_HZ`），
   *                   不用任务循环计数 tick_s，否则漏拍会让相位漂移。
   *
   * @retval 1 = 该发；0 = 本拍不发
@@ -1138,11 +1118,11 @@ static uint8_t Tlm_GnssDue(uint32_t uptime_s)
   * @note   无有效定位时不带坐标字段，只带 link/fix/sats/hdop/age_ms，
   *         让服务器能把“模块在线但没星”和“模块断线”区分开。
   *
-  * @param  s         采集快照
-  * @param  seq       本条报文序号
-  * @param  uptime_s  开机秒数
-  * @param  buf       输出缓冲
-  * @param  cap       缓冲容量（含结束符）
+  * @param[in] s         采集快照
+  * @param[in] seq       本条报文序号
+  * @param[in] uptime_s  开机秒数
+  * @param[out] buf       输出缓冲
+  * @param[in] cap       缓冲容量（含结束符）
   *
   * @retval 报文长度；-1 表示超长或失败
   */
@@ -1197,10 +1177,10 @@ static int Tlm_BuildGnss(const Tlm_Sample_t *s, uint32_t seq, uint32_t uptime_s,
 /**
   * @brief  交给 app_Net 发送；成功时把报文原文留在单槽里等 ACK。
   *
-  * @param  topic  主题
-  * @param  buf    报文
-  * @param  len    长度
-  * @param  seq    报文序号
+  * @param[in] topic  主题
+  * @param[in] buf    报文
+  * @param[in] len    长度
+  * @param[in] seq    报文序号
   * 
   * @retval 1 = 已交给网络；0 = 未发出（未就绪/忙/太长）
   */
@@ -1250,10 +1230,10 @@ static uint8_t Tlm_Publish(const char *topic, const char *buf, uint16_t len, uin
 /**
   * @brief  从 JSON 文本里取一个字符串字段的值（不引第三方解析库）。
   *
-  * @param  json  JSON 文本
-  * @param  key   字段名，含引号，例如 "\"status\":"
-  * @param  out   输出缓冲
-  * @param  cap   输出容量
+  * @param[in] json  JSON 文本
+  * @param[in] key   字段名，含引号，例如 "\"status\":"
+  * @param[out] out   输出缓冲
+  * @param[in] cap   输出容量
   *   
   * @retval 找到时返回 out，否则返回 NULL
   */
@@ -1306,9 +1286,7 @@ static const char *Tlm_FindValue(const char *json, const char *key, char *out, u
 /**
   * @brief  读一条下行消息：只处理 devices/{id}/ack 上的 telemetry_ack。
   *
-  * @param  无
   *   
-  * @retval 无
   */
 static void Tlm_PollAck(void)
 {
@@ -1428,9 +1406,7 @@ static void Tlm_PollAck(void)
 /**
   * @brief  等 ACK 超时后原样重发（最多 RETRY_MAX 次），用尽则丢弃不积压。
   *
-  * @param  无
   *   
-  * @retval 无
   */
 static void Tlm_ServicePending(void)
 {
@@ -1479,9 +1455,8 @@ static void Tlm_ServicePending(void)
 /**
   * @brief  输出一行运行摘要：始终整行一次写出，降低与其他任务日志交错的机会。
   *
-  * @param  force  非 0 表示忽略节奏立即输出
+  * @param[in] force  非 0 表示忽略节奏立即输出
   *   
-  * @retval 无
   */
 static void Tlm_Log(uint8_t force)
 {
@@ -1519,9 +1494,7 @@ static void Tlm_Log(uint8_t force)
 /**
   * @brief  每 30 s 打一条节奏与计数摘要，用于定位“发布/ACK 耗时”。
   *
-  * @param  无
   *   
-  * @retval 无
   *
   * @note   与 Tlm_Log() 分开：那条受 APP_TELEMETRY_LOG_ENABLE 控制，
   *         这条由 APP_TELEMETRY_STAT_ENABLE 单独开关，关掉业务日志也能单独取证。
@@ -1565,7 +1538,7 @@ static void Tlm_StatLine(void)
 /**
   * @brief  遥测任务主体：1 s 一拍，采样→组包→发送→处理 ACK，30 s 一次心跳。
   *
-  * @param  arg  未使用
+  * @param[in] arg  未使用
   *   
   * @retval 无（不返回）
   */
@@ -1740,7 +1713,7 @@ static void Tlm_Task(void *arg)
 /**
   * @brief  DHT11 专用采集任务：定周期读一次单总线，结果写进共享缓存。
   *
-  * @param  arg  未使用
+  * @param[in] arg  未使用
   *   
   * @retval 无（不返回）
   */
@@ -1768,9 +1741,7 @@ static void Tlm_DhtTask(void *arg)
 /**
   * @brief  初始化遥测模块：生成 boot_id、解析主题、配置 DHT11 引脚。
   *
-  * @param  无
   *   
-  * @retval 无
   */
 void App_Telemetry_Init(void)
 {
@@ -1858,7 +1829,6 @@ void App_Telemetry_Init(void)
 /**
   * @brief  创建遥测任务与 DHT11 采集任务。
   *
-  * @param  无
   *   
   * @retval pdPASS = 两个任务都创建成功；其它 = 失败（调用方按任务创建故障处理）
   */
@@ -1893,7 +1863,6 @@ BaseType_t App_Telemetry_Create(void)
   *   建它只会制造与本次测量无关的失败路径。这里只起 DHT 任务，专门观察
   *   "每 5 s 一次、读期间 __disable_irq() 数毫秒"这一个负载对 PF9 定拍的影响。
   *
-  * @param  无
   *
   * @retval pdPASS = 创建成功；其它 = xTaskCreate 错误码
   */
@@ -1917,9 +1886,8 @@ BaseType_t App_Telemetry_DhtTaskCreate(void)
 /**
   * @brief  读运行统计副本。
   *
-  * @param  out  输出结构
+  * @param[out] out  输出结构
   *   
-  * @retval 无
   */
 void App_Telemetry_GetStats(App_Telemetry_Stats_t *out)
 {
@@ -1939,11 +1907,10 @@ void App_Telemetry_GetStats(App_Telemetry_Stats_t *out)
   *   所以只暴露 DHT 任务已经缓存的最近一次结果；缓存由另一个任务写，
   *   整段进临界区取走，避免读到"ok=1 但 t/h 还是上一轮"的组合。
   *
-  * @param  t_x10  温度输出（×10 ℃），可为 NULL
-  * @param  h_x10  湿度输出（×10 %RH），可为 NULL
-  * @param  ok     有效性输出：1 = 有效；0 = 从未采集到或已超时，可为 NULL
+  * @param[out] t_x10  温度输出（×10 ℃），可为 NULL
+  * @param[out] h_x10  湿度输出（×10 %RH），可为 NULL
+  * @param[out] ok     有效性输出：1 = 有效；0 = 从未采集到或已超时，可为 NULL
   *
-  * @retval 无
   */
 void App_Telemetry_GetEnv(int16_t *t_x10, uint16_t *h_x10, uint8_t *ok)
 {

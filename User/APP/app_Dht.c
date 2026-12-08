@@ -22,22 +22,21 @@
 
 /* ---------------- 可观察量 ---------------- */
 
-TaskHandle_t      g_app_dht_task = NULL;
-volatile int32_t  g_app_dht_create_ret = 0;
-volatile uint32_t g_app_dht_ok_count = 0U;
-volatile uint32_t g_app_dht_err_count = 0U;
-volatile uint8_t  g_app_dht_last_status = 0U;
-volatile uint16_t g_app_dht_stack_min = 0U;
+TaskHandle_t      g_app_dht_task = NULL;        /**< 采集任务句柄，NULL = 未创建 */
+volatile int32_t  g_app_dht_create_ret = 0;     /**< xTaskCreate 返回值，pdPASS(1) = 成功 */
+volatile uint32_t g_app_dht_ok_count = 0U;      /**< 采集成功累计次数 */
+volatile uint32_t g_app_dht_err_count = 0U;     /**< 采集失败累计次数（含校验错、超时） */
+volatile uint8_t  g_app_dht_last_status = 0U;   /**< 最近一次 DHT11 状态码（DHT11_Status_t 取值） */
+volatile uint16_t g_app_dht_stack_min = 0U;     /**< 任务栈高水位（字节），越小越紧张 */
 
 /* ---------------- 模块内部状态 ---------------- */
 
-static App_Dht_Sample_t s_sample;              /* 最近一次成功样本 */
-static TickType_t       s_sample_tick;         /* 该样本的采集时刻 */
+static App_Dht_Sample_t s_sample;              /**< 最近一次成功样本，临界区内整块更新 */
+static TickType_t       s_sample_tick;         /**< 该样本的采集时刻（tick），用于算 age_ms */
 
 /**
   * @brief  事务轮询回调：让出 CPU 一个 tick
-  * @param  ms 需要让出的毫秒数（驱动固定传 1）
-  * @retval 无
+  * @param[in] ms 需要让出的毫秒数（驱动固定传 1）
   * @note   物理时序已由 TIM6（起始 20 ms）与 EXTI9（边沿捕获）保证，这里只
   *         负责把 CPU 交还给 GUI/电机/Idle，不再忙等、也不挂起调度器
   *         （T026-R01/R03 要求）。
@@ -54,8 +53,7 @@ static void App_Dht_WaitMs(uint32_t ms)
 
 /**
   * @brief  DHT11 采集任务：周期读、成功入库、失败计数
-  * @param  pvParameters 未使用
-  * @retval 无
+  * @param[in] pvParameters 未使用
   */
 static void App_Dht_Task(void *pvParameters)
 {
@@ -96,8 +94,6 @@ static void App_Dht_Task(void *pvParameters)
 /**
   * @brief  初始化 DWT 与 DHT11，并注册非阻塞等待回调
   * @note   必须在调度器启动前调用；DWT 由电机任务/本模块共用，重复初始化无害
-  * @param  无
-  * @retval 无
   */
 void App_Dht_Init(void)
 {
@@ -117,7 +113,6 @@ void App_Dht_Init(void)
 
 /**
   * @brief  创建 DHT 采集任务
-  * @param  无
   * @retval pdPASS 成功；其它值失败（交由 APP 的任务创建错误处理）
   */
 BaseType_t App_Dht_Create(void)
@@ -138,7 +133,7 @@ BaseType_t App_Dht_Create(void)
 
 /**
   * @brief  取最近一次成功采集的快照
-  * @param  out 输出，不可为 NULL
+  * @param[out] out 输出，不可为 NULL
   * @retval 1 = 有有效数据；0 = 从未成功
   */
 uint8_t App_Dht_GetLatest(App_Dht_Sample_t *out)

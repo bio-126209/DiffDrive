@@ -43,8 +43,10 @@
 #define USART1_PERIPH_CLK   RCC_APB2Periph_USART1
 
 /* 文件内私有状态：回显开关与“上次回显的是不是 '\r'” */
-static volatile uint8_t s_usart1_echo       = (uint8_t)USART1_SCANF_ECHO;  /* 回显开关：1 = 收到字符回显（上电默认取 USART1_SCANF_ECHO） */
-static uint8_t          s_usart1_echo_last_cr = 0U;  /* 上一次是否已发过 '\r'，用于把 CRLF 只回显一次 */
+/** 回显开关：1 = 收到字符回显（上电默认取 USART1_SCANF_ECHO） */
+static volatile uint8_t s_usart1_echo       = (uint8_t)USART1_SCANF_ECHO;
+/** 上一次是否已发过 '\r'，用于把 CRLF 只回显一次 */
+static uint8_t          s_usart1_echo_last_cr = 0U;
 
 /* ==========================================================================
  * printf / scanf 重定向
@@ -63,27 +65,26 @@ struct __FILE
     int handle;
 };
 
+/** 半主机模式下的 stdout 句柄，本工程不写文件流，仅为链接通过而保留 */
 FILE __stdout;
 
 /**
-  * @brief  半主机退出桩：断开半主机并原地等待，避免未实现时挂起。
-  *  
-  * @param  x  退出码，未使用
-  *   
-  * @retval 无（不返回）
-  */
+ * @brief  半主机退出桩：吞掉退出码，不进入半主机等待。
+ *
+ * @param[in]  x  退出码，未使用
+ * @note   仅在未启用 MicroLIB 时编译；空实现，避免调用 exit() 时挂死在 BKPT 上。
+ */
 void _sys_exit(int x)
 {
     (void)x;
 }
 
 /**
-  * @brief  半主机字符输出桩：把字符转到调试串口。
-  *  
-  * @param  ch  要输出的字符
-  *   
-  * @retval 无
-  */
+ * @brief  半主机字符输出桩：吞掉字符，不输出。
+ *
+ * @param[in]  ch  待输出字符，未使用
+ * @note   仅在未启用 MicroLIB 时编译；真正输出由 fputc 重定向到 USART1 完成。
+ */
 void _ttywrch(int ch)
 {
     (void)ch;
@@ -99,17 +100,19 @@ void _ttywrch(int ch)
  *   取锁最多等 500 ms，超时则放弃加锁直接发（宁可偶尔交错，也不把任务卡死）。
  * ========================================================================== */
 #if (USART1_RTOS_LOG_LOCK != 0)
-static SemaphoreHandle_t s_log_lock      = NULL;  /* 日志行互斥量：NULL = 尚未创建 */
-static TaskHandle_t      s_log_owner     = NULL;  /* 当前持锁任务句柄：用于识别同任务重入 */
-static volatile uint32_t s_log_timeouts  = 0U;    /* 取锁超时次数：持续增长说明有 printf 缺 '\n' */
+/** 日志行互斥量句柄：NULL = 尚未创建（FreeRTOS 未启用时恒为 NULL） */
+static SemaphoreHandle_t s_log_lock      = NULL;
+/** 当前持锁任务句柄：用于识别同一任务重入 */
+static TaskHandle_t      s_log_owner     = NULL;
+/** 取锁超时累计次数：持续增长说明有 printf 缺 '\n' */
+static volatile uint32_t s_log_timeouts  = 0U;
 
 /**
-  * @brief  创建日志互斥量（调度器启动前后都可调用，重复调用无副作用）。
-  *  
-  * @param  无
-  *   
-  * @retval 无
-  */
+ * @brief  创建日志行互斥量，供 printf 整行互斥使用。
+ *
+ * @note   调度器启动前后都可调用，重复调用无副作用；创建失败时 s_log_lock 保持 NULL，
+ *         后续取锁退化为不加锁直发。USART1_RTOS_LOG_LOCK = 0 时本函数为空实现。
+ */
 void Usart1_LockInit(void)
 {
     if (s_log_lock == NULL)
@@ -119,9 +122,10 @@ void Usart1_LockInit(void)
 }
 
 /**
- * @brief  读取发送锁超时累计次数
+ * @brief  读取取锁等待超时的累计次数。
  *
- * @retval 累计超时次数
+ * @return 累计超时次数，单位次；USART1_RTOS_LOG_LOCK = 0 时恒为 0
+ * @note   长时间持续增长说明有 printf 缺少 '\n'，锁没机会释放。
  */
 uint32_t Usart1_GetLockTimeouts(void)
 {
@@ -129,13 +133,11 @@ uint32_t Usart1_GetLockTimeouts(void)
 }
 
 /**
- * @brief  尝试获取 USART1 发送锁（最多等 500 ms）
+ * @brief  尝试获取日志行互斥量，最多等 500 ms。
  *
- * 同任务重入时直接返回 0：既不死等自己持有的锁，也避免内层提前释放后
- * 外层再释放一次（LockGive 收到 0 就什么都不做）。
- *
- * @retval 1 = 取得锁，由本次调用负责释放
- * @retval 0 = 未取得（超时或同任务重入），调用方不必释放
+ * @return 1 = 取得锁，由本次调用负责释放；0 = 未取得（超时、同一任务重入或未启用日志锁）
+ * @note   同一任务重入直接返回 0，避免自己等自己；互斥量未创建时返回 1 表示无需加锁，
+ *         因此 Usart1_LockInit 要在第一次 printf 之前调用完成。只可在任务上下文调用。
  */
 static uint8_t Usart1_LockTake(void)
 {
@@ -162,11 +164,10 @@ static uint8_t Usart1_LockTake(void)
 }
 
 /**
- * @brief  释放本次获取的发送锁
+ * @brief  释放本次取得的日志行互斥量。
  *
- * @param[in]     took  Usart1_LockTake 的返回值
- *
- * @retval 无
+ * @param[in]  took  Usart1_LockTake 的返回值，0 表示本次没取到锁，直接返回
+ * @note   必须先清持锁任务再释放，否则别的任务可能抢到锁却看到旧的持有者。
  */
 static void Usart1_LockGive(uint8_t took)
 {
@@ -180,9 +181,9 @@ static void Usart1_LockGive(uint8_t took)
 }
 
 /**
- * @brief  查询锁是否由当前上下文持有
+ * @brief  查询日志锁是否由当前任务持有。
  *
- * @retval 1 = 由本任务/中断持有，0 = 否
+ * @return 1 = 由当前任务持有；0 = 未持有、日志锁未启用或调度器未运行
  */
 static uint8_t Usart1_LockHeld(void)
 {
@@ -200,10 +201,9 @@ static uint8_t Usart1_LockHeld(void)
 }
 
 /**
- * @brief  强制释放发送锁（异常兜底）
+ * @brief  强制释放日志锁（异常兜底）。
  *
- * @retval 无
- * @note   仅用于确认无并发发送的场景。
+ * @note   只在确认无并发发送时使用（如错误处理路径）；非持锁上下文调用不做任何事。
  */
 static void Usart1_LockRelease(void)
 {
@@ -215,36 +215,65 @@ static void Usart1_LockRelease(void)
 }
 
 #else  /* USART1_RTOS_LOG_LOCK == 0：全部退化为空操作 */
+/**
+ * @brief  创建日志行互斥量，供 printf 整行互斥使用。
+ *
+ * @note   调度器启动前后都可调用，重复调用无副作用；创建失败时 s_log_lock 保持 NULL，
+ *         后续取锁退化为不加锁直发。USART1_RTOS_LOG_LOCK = 0 时本函数为空实现。
+ */
 void Usart1_LockInit(void)
 {
 }
 
 /**
- * @brief  读取发送锁超时累计次数
+ * @brief  读取取锁等待超时的累计次数。
  *
- * @retval 累计超时次数
+ * @return 累计超时次数，单位次；USART1_RTOS_LOG_LOCK = 0 时恒为 0
+ * @note   长时间持续增长说明有 printf 缺少 '\n'，锁没机会释放。
  */
-
 uint32_t Usart1_GetLockTimeouts(void)
 {
     return 0U;
 }
 
+/**
+ * @brief  尝试获取日志行互斥量，最多等 500 ms。
+ *
+ * @return 1 = 取得锁，由本次调用负责释放；0 = 未取得（超时、同一任务重入或未启用日志锁）
+ * @note   同一任务重入直接返回 0，避免自己等自己；互斥量未创建时返回 1 表示无需加锁，
+ *         因此 Usart1_LockInit 要在第一次 printf 之前调用完成。只可在任务上下文调用。
+ */
 static uint8_t Usart1_LockTake(void)
 {
     return 0U;
 }
 
+/**
+ * @brief  释放本次取得的日志行互斥量。
+ *
+ * @param[in]  took  Usart1_LockTake 的返回值，0 表示本次没取到锁，直接返回
+ * @note   必须先清持锁任务再释放，否则别的任务可能抢到锁却看到旧的持有者。
+ */
 static void Usart1_LockGive(uint8_t took)
 {
     (void)took;
 }
 
+/**
+ * @brief  查询日志锁是否由当前任务持有。
+ *
+ * @return 1 = 由当前任务持有；0 = 未持有、日志锁未启用或调度器未运行
+ */
 static uint8_t Usart1_LockHeld(void)
 {
     return 0U;
 }
 
+/**
+ * @brief  强制释放日志锁（异常兜底）。
+ *
+ * @note   只在确认无并发发送时使用（如错误处理路径）；非持锁上下文调用不做任何事。
+ */
 static void Usart1_LockRelease(void)
 {
 }
@@ -254,15 +283,12 @@ static void Usart1_LockRelease(void)
  * 私有工具
  * ========================================================================== */
 
-/* 回显一个字符：可打印字符原样发；'\r' / '\n' 统一补成 CRLF；
- * 终端若发 CRLF，第一个 '\r' 已经换行，紧跟的 '\n' 就不再重复换行。 */
 /**
-  * @brief  按当前回显开关决定是否把收到的字符回发。
-  *  
-  * @param  ch  收到的字符
-  *   
-  * @retval 无
-  */
+ * @brief  按回显开关把收到的字符回发到终端。
+ *
+ * @param[in]  ch  收到的字符；'\r' 与 '\n' 统一补成 CRLF，其余 < 0x20 的控制字符丢弃
+ * @note   开关判断由调用方（fgetc）完成；终端若发 CRLF，紧跟的 '\n' 不再重复换行。
+ */
 static void Usart1_EchoChar(uint8_t ch)
 {
     if (ch == '\r')
@@ -290,14 +316,12 @@ static void Usart1_EchoChar(uint8_t ch)
     }
 }
 
-/* 等发送寄存器空（TXE=1）再写 DR */
 /**
-  * @brief  等待发送寄存器空后写入一个字节。
-  *  
-  * @param  byte  待发送字节
-  *   
-  * @retval 无
-  */
+ * @brief  忙等 TXE 后把一个字节写入数据寄存器。
+ *
+ * @param[in]  byte  待发送字节
+ * @note   阻塞式，单字节约 87 us@115200；可在中断里用，但会占用中断时间。
+ */
 static void Usart1_HwSendByte(uint8_t byte)
 {
     while (USART_GetFlagStatus(USART1, USART_FLAG_TXE) == RESET)
@@ -306,14 +330,12 @@ static void Usart1_HwSendByte(uint8_t byte)
     USART_SendData(USART1, (uint16_t)byte);
 }
 
-/* 非阻塞取一个字节：1 = 取到，0 = 暂时没有数据 */
 /**
-  * @brief  查询方式读一个字节，没有数据立即返回。
-  *  
-  * @param  byte  输出参数，回填读到的字节
-  *   
-  * @retval 1 = 读到数据；0 = 暂无数据或参数为空
-  */
+ * @brief  查询方式读一个字节，无数据立即返回。
+ *
+ * @param[out]  byte  读到时回填字节；为 NULL 时只返回 0
+ * @return 1 = 读到数据；0 = 暂无数据或 byte 为 NULL
+ */
 static uint8_t Usart1_HwReceiveByte(uint8_t *byte)
 {
     if (byte == NULL)
@@ -335,12 +357,11 @@ static uint8_t Usart1_HwReceiveByte(uint8_t *byte)
  * ========================================================================== */
 
 /**
-  * @brief  配置调试串口（PA9/PA10）为指定波特率的 8N1 收发模式。
-  *  
-  * @param  baudrate  波特率，传 0 使用默认值
-  *   
-  * @retval 无
-  */
+ * @brief  配置 PA9/PA10 为 USART1 的 8N1 收发模式。
+ *
+ * @param[in]  baudrate  波特率，单位 bit/s；传 0 时回落到 USART1_BAUDRATE
+ * @note   会打开 GPIOA 与 USART1 时钟；PA9/PA10 需 P10 跳线帽接通 CH340C。
+ */
 void Usart1_Init(uint32_t baudrate)
 {
     GPIO_InitTypeDef  gpio;  /* PA9/PA10 复用配置结构（AF7 = USART1，推挽、上拉） */
@@ -381,38 +402,34 @@ void Usart1_Init(uint32_t baudrate)
 }
 
 /**
-  * @brief  设置接收回显开关。
-  *  
-  * @param  enable  1 = 打开回显，0 = 关闭
-  *   
-  * @retval 无
-  */
+ * @brief  设置是否回显收到的字符。
+ *
+ * @param[in]  enable  1 = 收到字符回显（'\r' 自动补 '\n'）；0 = 关闭
+ * @note   串口助手开了本地回显时置 0，否则会重影；可运行中随时切换。
+ */
 void Usart1_SetEcho(uint8_t enable)
 {
     s_usart1_echo = (enable != 0U) ? 1U : 0U;
 }
 
 /**
-  * @brief  查询接收回显开关。
-  *  
-  * @param  无
-  *   
-  * @retval 1 = 打开；0 = 关闭
-  */
+ * @brief  查询当前回显开关。
+ *
+ * @return 1 = 回显打开；0 = 关闭
+ */
 uint8_t Usart1_GetEcho(void)
 {
     return s_usart1_echo;
 }
 
-/* printf 每输出一个字符都会调用这里 */
 /**
-  * @brief  printf 重定向：把字符经调试串口发出。
-  *  
-  * @param  ch  待输出字符
-  * @param  f  stdio 传入的流，未使用
-  *   
-  * @retval 成功时返回该字符
-  */
+ * @brief  printf 重定向：把字符经调试串口发出。
+ *
+ * @param[in]  ch  待输出字符
+ * @param[in]  f   stdio 传入的流，未使用
+ * @return 回写 ch，表示成功
+ * @note   行首取日志锁、遇 '\n' 释放，一整行作为原子单位发出；行内不重复取锁。
+ */
 int fputc(int ch, FILE *f)
 {
     (void)f;
@@ -442,12 +459,12 @@ int fputc(int ch, FILE *f)
    回显由 echo 字段控制（USART1_SCANF_ECHO 是上电默认值，可用 Usart1_SetEcho 改）：
    终端本身不做本地回显时（裸串口、某些终端）必须开，否则看不到自己输入了什么。 */
 /**
-  * @brief  scanf 重定向：从调试串口阻塞读一个字符。
-  *  
-  * @param  f  stdio 传入的流，未使用
-  *   
-  * @retval 读到的字符
-  */
+ * @brief  scanf 重定向：从调试串口阻塞读一个字符。
+ *
+ * @param[in]  f  stdio 传入的流，未使用
+ * @return 读到的字符，取值 0x00..0xFF
+ * @note   死等 RXNE，不可在中断里调用；回显开关为 1 时顺带回显。
+ */
 int fgetc(FILE *f)
 {
     uint8_t ch;  /* 本次读到的字符（回显后原样返回给 scanf） */
@@ -465,25 +482,23 @@ int fgetc(FILE *f)
 }
 
 /**
-  * @brief  发送一个字节。
-  *  
-  * @param  byte  待发送字节
-  *   
-  * @retval 无
-  */
+ * @brief  发送一个字节（阻塞等 TXE）。
+ *
+ * @param[in]  byte  待发送字节，取值 0x00..0xFF
+ * @note   fputc 内部逐字节调用，不取日志锁；锁由 printf 在行首统一持有。
+ */
 void Usart1_SendByte(uint8_t byte)
 {
     Usart1_HwSendByte(byte);
 }
 
 /**
-  * @brief  发送一段数据。
-  *  
-  * @param  buf  数据首址
-  * @param  len  字节数
-  *   
-  * @retval 无
-  */
+ * @brief  发送一段指定长度的数据。
+ *
+ * @param[in]  buf  数据首址；NULL 或 len 为 0 时直接返回
+ * @param[in]  len  字节数
+ * @note   整段期间持有日志锁，取锁最多等 500 ms，超时则不加锁直发。
+ */
 void Usart1_SendBuf(const uint8_t *buf, uint16_t len)
 {
     uint16_t i;     /* 发送缓冲下标 */
@@ -503,12 +518,11 @@ void Usart1_SendBuf(const uint8_t *buf, uint16_t len)
 }
 
 /**
-  * @brief  发送以 0 结尾的字符串。
-  *  
-  * @param  str  字符串首址
-  *   
-  * @retval 无
-  */
+ * @brief  发送以 '\0' 结尾的字符串。
+ *
+ * @param[in]  str  字符串首址；NULL 时直接返回
+ * @note   整串持有日志锁，取锁最多等 500 ms。
+ */
 void Usart1_SendString(const char *str)
 {
     uint8_t took;  /* 本次是否真的加了锁：整串发完再释放 */
@@ -530,12 +544,10 @@ void Usart1_SendString(const char *str)
 /* 等待最后一个字节真正移位完成（TC=1）。
    复位/掉电/切换下载前调用，避免最后一个字符被截断。 */
 /**
-  * @brief  等待发送缓冲彻底发完。
-  *  
-  * @param  无
-  *   
-  * @retval 无
-  */
+ * @brief  等待最后一个字节真正移位完成（TC = 1）。
+ *
+ * @note   复位、掉电或切换下载前调用，避免末字符被截断；死等 TC，不要在中断里长等。
+ */
 void Usart1_Flush(void)
 {
     while (USART_GetFlagStatus(USART1, USART_FLAG_TC) == RESET)
@@ -546,12 +558,12 @@ void Usart1_Flush(void)
 /* 接收（非阻塞）：返回 1 = 读到一个字节，0 = 暂时没有数据。
    连续高速收发时若上层处理过慢会触发 ORE 溢出，本函数会读走数据，ORE 随之清除。 */
 /**
-  * @brief  非阻塞读取一个字节。
-  *  
-  * @param  byte  输出参数，回填读到的字节
-  *   
-  * @retval 1 = 读到数据；0 = 暂无数据或参数为空
-  */
+ * @brief  非阻塞读取一个字节。
+ *
+ * @param[out]  byte  读到时回填字节
+ * @return 1 = 读到数据；0 = 暂无数据或 byte 为 NULL
+ * @note   读 DR 顺带清 ORE/NE/FE，上层处理慢导致的溢出可在此恢复。
+ */
 uint8_t Usart1_ReceiveByte(uint8_t *byte)
 {
     return Usart1_HwReceiveByte(byte);
@@ -560,12 +572,11 @@ uint8_t Usart1_ReceiveByte(uint8_t *byte)
 /* 接收（阻塞）：死等 RXNE，直到收到一个字节 —— scanf / 命令解析用。
    没有数据时会一直停在这里，因此不要在中断里调用。 */
 /**
-  * @brief  阻塞等待并读取一个字节。
-  *  
-  * @param  无
-  *   
-  * @retval 读到的字节
-  */
+ * @brief  阻塞等待并读取一个字节。
+ *
+ * @return 读到的字节，取值 0x00..0xFF
+ * @note   死等 RXNE，无数据就一直停在这里，不可在中断里调用；scanf 与命令解析用它。
+ */
 uint8_t Usart1_ReceiveByteWait(void)
 {
     uint8_t byte = 0U;  /* 收到的字节：死等 RXNE 后返回 */
@@ -581,12 +592,11 @@ uint8_t Usart1_ReceiveByteWait(void)
    清空 RX 里已到的字节，再空转约 5 ms 等"在途"字节落完；
    最后读一次 DR 顺带清 ORE/NE/FE 标志。人手动输入场景够用。 */
 /**
-  * @brief  丢弃接收缓冲中尚未读取的字节。
-  *  
-  * @param  无
-  *   
-  * @retval 无
-  */
+ * @brief  丢弃接收缓冲中已到与在途的字符。
+ *
+ * @note   scanf 解析失败后清场用：忙等约 5 ms（200000 次空转）等线路空闲，
+ *         最后读一次 DR 顺带清 ORE/NE/FE。
+ */
 void Usart1_Drain(void)
 {
     uint8_t  ch;  /* 临时接收字节，值不使用，只用于判断是否还有数据在来 */
@@ -611,13 +621,14 @@ void Usart1_Drain(void)
    buf/size：目标缓冲与容量（会预留一个字节给 '\0'）
    返回：实际写入的字符数（不含 '\0'） */
 /**
-  * @brief  读取一行到缓冲区，遇到回车或缓冲不足即结束。
-  *  
-  * @param  buf  接收缓冲区
-  * @param  size  缓冲区容量
-  *   
-  * @retval 实际读入的字节数
-  */
+ * @brief  阻塞读一整行到缓冲区，带回显与退格处理。
+ *
+ * @param[out]  buf   接收缓冲区，写入以 '\0' 结尾的行
+ * @param[in]   size  缓冲区容量（含结尾 '\0'）；0 或 buf 为 NULL 时返回 0
+ * @return 实际写入的字符数（不含 '\0'）
+ * @note   遇 '\r' 或 '\n' 结束并回显 CRLF；缓冲满后多余字符丢弃并响铃；
+ *         终端发 CRLF 时会再等约 1 ms 吃掉尾随 '\n'，避免下一行读成空行。
+ */
 uint16_t Usart1_ReadLine(char *buf, uint16_t size)
 {
     uint16_t len = 0U;  /* 已写入缓冲的字符数（不含结尾 '\0'） */

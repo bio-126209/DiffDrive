@@ -35,42 +35,38 @@ typedef struct
 
 /**
   * @brief  复位上下文，准备一次新摘要
-  * @param  ctx 上下文
-  * @retval 无
+  * @param[in,out] ctx 上下文
   */
 void Iap_Sha256_Init(Iap_Sha256_Ctx_t *ctx);
 
 /**
   * @brief  追加数据（可分多次调用，内部按 64 字节分块）
-  * @param  ctx  上下文
-  * @param  data 数据首地址
-  * @param  len  字节数
-  * @retval 无
+  * @param[in,out] ctx  上下文
+  * @param[in] data 数据首地址
+  * @param[in] len  字节数
   */
 void Iap_Sha256_Update(Iap_Sha256_Ctx_t *ctx, const void *data, uint32_t len);
 
 /**
   * @brief  收尾并把 32 字节摘要写到 out
-  * @param  ctx 上下文
-  * @param  out 32 字节输出缓冲
-  * @retval 无
+  * @param[in,out] ctx 上下文
+  * @param[out] out 32 字节输出缓冲
   * @note   调用后 ctx 处于已收尾状态，需要重新 Init 才能再用
   */
 void Iap_Sha256_Final(Iap_Sha256_Ctx_t *ctx, uint8_t out[IAP_SHA256_DIGEST_SIZE]);
 
 /**
   * @brief  一次性计算一段数据的 SHA-256
-  * @param  data 数据首地址
-  * @param  len  字节数
-  * @param  out  32 字节输出缓冲
-  * @retval 无
+  * @param[in] data 数据首地址
+  * @param[in] len  字节数
+  * @param[out] out  32 字节输出缓冲
   */
 void Iap_Sha256_Calc(const void *data, uint32_t len, uint8_t out[IAP_SHA256_DIGEST_SIZE]);
 
 /**
   * @brief  比较两个摘要（定长 32 字节，固定次数比较，不做提前返回）
-  * @param  a 摘要 A
-  * @param  b 摘要 B
+  * @param[in] a 摘要 A
+  * @param[in] b 摘要 B
   * @retval 1 相同，0 不同
   */
 uint8_t Iap_Sha256_Equal(const uint8_t *a, const uint8_t *b);

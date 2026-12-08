@@ -50,16 +50,17 @@
 
 
 /* LCD的画笔颜色和背景色 */
-uint32_t g_point_color = 0xF800;    /* 画笔颜色 */
-uint32_t g_back_color  = 0xFFFF;    /* 背景色 */
+uint32_t g_point_color = 0xF800;    /**< 画笔（前景）颜色，RGB565，默认红色 */
+uint32_t g_back_color  = 0xFFFF;    /**< 背景色，RGB565，默认白色，非叠加绘制时使用 */
 
 /* 管理LCD重要参数 */
-_lcd_dev lcddev;
+_lcd_dev lcddev;                    /**< 屏幕参数：驱动 IC id、宽高、扫描方向、GRAM/坐标命令字 */
 
 /**
- * @brief       LCD写数据
- * @param       data: 要写入的数据
- * @retval      无
+ * @brief 向 LCD 数据口写入 16 位数据。
+ *
+ * @param[in] data 待写入的数据，取值 0x0000~0xFFFF
+ * @note 函数内自赋值用于阻止 -O2 优化掉首次写操作；调用前须先写寄存器号。
  */
 void lcd_wr_data(volatile uint16_t data)
 {
@@ -68,9 +69,10 @@ void lcd_wr_data(volatile uint16_t data)
 }
 
 /**
- * @brief       LCD写寄存器编号/地址函数
- * @param       regno: 寄存器编号/地址
- * @retval      无
+ * @brief 向 LCD 写入寄存器编号（命令）。
+ *
+ * @param[in] regno 寄存器编号/命令字，取值 0x0000~0xFFFF
+ * @note 函数内自赋值用于阻止 -O2 优化；写完后通常紧跟 lcd_wr_data 写参数。
  */
 void lcd_wr_regno(volatile uint16_t regno)
 {
@@ -79,10 +81,11 @@ void lcd_wr_regno(volatile uint16_t regno)
 }
 
 /**
- * @brief       LCD写寄存器
- * @param       regno:寄存器编号/地址
- * @param       data:要写入的数据
- * @retval      无
+ * @brief 一次性写寄存器编号及其参数。
+ *
+ * @param[in] regno 寄存器编号/命令字，取值 0x0000~0xFFFF
+ * @param[in] data  写入该寄存器的数据，取值 0x0000~0xFFFF
+ * @note 等价于先 lcd_wr_regno 再 lcd_wr_data，省去一次函数调用。
  */
 void lcd_write_reg(uint16_t regno, uint16_t data)
 {
@@ -91,9 +94,10 @@ void lcd_write_reg(uint16_t regno, uint16_t data)
 }
 
 /**
- * @brief       LCD延时函数,仅用于部分在mdk -O1时间优化时需要设置的地方
- * @param       t:延时的数值
- * @retval      无
+ * @brief 空循环延时，用于补齐时序敏感处的读写间隔。
+ *
+ * @param[in] i 循环次数，0 表示不延时；本文件只用 2
+ * @note 延时时长随主频与优化等级变化，不可当作精确计时使用。
  */
 static void lcd_opt_delay(uint32_t i)
 {
@@ -101,9 +105,10 @@ static void lcd_opt_delay(uint32_t i)
 }
 
 /**
- * @brief       LCD读数据
- * @param       无
- * @retval      读取到的数据
+ * @brief 从 LCD 数据口读回 16 位数据。
+ *
+ * @return 读到的 16 位数据，取值 0x0000~0xFFFF
+ * @note 读前插入 2 次空循环等待总线；读 GRAM 时首次结果为假读。
  */
 static uint16_t lcd_rd_data(void)
 {
@@ -114,9 +119,9 @@ static uint16_t lcd_rd_data(void)
 }
 
 /**
- * @brief       准备写GRAM
- * @param       无
- * @retval      无
+ * @brief 发送写 GRAM 命令，准备连续写显存。
+ *
+ * @note 命令字取自 lcddev.wramcmd，按驱动 IC 不同为 0x2C 或 0x2C00。
  */
 void lcd_write_ram_prepare(void)
 {
@@ -124,9 +129,12 @@ void lcd_write_ram_prepare(void)
 }
 
 /**
- * @brief       读取个某点的颜色值
- * @param       x,y:坐标
- * @retval      此点的颜色(32位颜色,方便兼容LTDC)
+ * @brief 读取指定坐标的像素颜色。
+ *
+ * @param[in] x 横坐标，0~lcddev.width-1
+ * @param[in] y 纵坐标，0~lcddev.height-1
+ * @return 该点颜色（RGB565 扩展为 32 位，兼容 LTDC）；坐标越界返回 0
+ * @note 各 IC 读 GRAM 次数不同，函数内按 lcddev.id 分支处理。
  */
 uint32_t lcd_read_point(uint16_t x, uint16_t y)
 {
@@ -172,9 +180,9 @@ uint32_t lcd_read_point(uint16_t x, uint16_t y)
 }
 
 /**
- * @brief       LCD开启显示
- * @param       无
- * @retval      无
+ * @brief 打开 LCD 显示。
+ *
+ * @note 5510 用命令 0x2900，其余 IC 用 0x29。
  */
 void lcd_display_on(void)
 {
@@ -189,9 +197,9 @@ void lcd_display_on(void)
 }
 
 /**
- * @brief       LCD关闭显示
- * @param       无
- * @retval      无
+ * @brief 关闭 LCD 显示。
+ *
+ * @note 5510 用命令 0x2800，其余 IC 用 0x28；显存内容保持不变。
  */
 void lcd_display_off(void)
 {
@@ -206,9 +214,11 @@ void lcd_display_off(void)
 }
 
 /**
- * @brief       设置光标位置(对RGB屏无效)
- * @param       x,y: 坐标
- * @retval      无
+ * @brief 设置显存读写光标位置（对 RGB 屏无效）。
+ *
+ * @param[in] x 横坐标，0~lcddev.width-1
+ * @param[in] y 纵坐标，0~lcddev.height-1
+ * @note 1963 竖屏需镜像 x 坐标；5510 的坐标寄存器分高低字节各写一次。
  */
 void lcd_set_cursor(uint16_t x, uint16_t y)
 {
@@ -262,14 +272,12 @@ void lcd_set_cursor(uint16_t x, uint16_t y)
 }
 
 /**
- * @brief       设置LCD的自动扫描方向(对RGB屏无效)
- *   @note
- *              9341/5310/5510/1963/7789/7796/9806等IC已经实际测试
- *              注意:其他函数可能会受到此函数设置的影响(尤其是9341),
- *              所以,一般设置为L2R_U2D即可,如果设置为其他扫描方式,可能导致显示不正常.
+ * @brief 设置显存自动扫描方向（对 RGB 屏无效）。
  *
- * @param       dir:0~7,代表8个方向(具体定义见lcd.h)
- * @retval      无
+ * @param[in] dir 方向编号，0~7，取值见 lcd.h 的 L2R_U2D 等宏
+ * @note 9341/5310/5510/1963/7789/7796/9806 已实测；函数内会按方向交换
+ *       lcddev.width/height，后续所有绘图接口的坐标系随之改变，一般保持
+ *       默认 L2R_U2D，改成其他方向可能导致显示错乱。
  */
 void lcd_scan_dir(uint8_t dir)
 {
@@ -426,10 +434,12 @@ void lcd_scan_dir(uint8_t dir)
 }
 
 /**
- * @brief       画点
- * @param       x,y: 坐标
- * @param       color: 点的颜色(32位颜色,方便兼容LTDC)
- * @retval      无
+ * @brief 在指定坐标画一个点。
+ *
+ * @param[in] x     横坐标，0~lcddev.width-1
+ * @param[in] y     纵坐标，0~lcddev.height-1
+ * @param[in] color 点的颜色，RGB565（32 位入参兼容 LTDC）
+ * @note 每次调用都重设光标，连续画点开销大，整块填充请用 lcd_fill。
  */
 void lcd_draw_point(uint16_t x, uint16_t y, uint32_t color)
 {
@@ -439,9 +449,10 @@ void lcd_draw_point(uint16_t x, uint16_t y, uint32_t color)
 }
 
 /**
- * @brief       SSD1963背光亮度设置函数
- * @param       pwm: 背光等级,0~100.越大越亮.
- * @retval      无
+ * @brief 设置 SSD1963 背光亮度。
+ *
+ * @param[in] pwm 背光等级，0~100，越大越亮
+ * @note 仅 1963 有效；其余 IC 背光由 LCD_BL 引脚通断控制。
  */
 void lcd_ssd_backlight_set(uint8_t pwm)
 {
@@ -455,9 +466,11 @@ void lcd_ssd_backlight_set(uint8_t pwm)
 }
 
 /**
- * @brief       设置LCD显示方向
- * @param       dir:0,竖屏; 1,横屏
- * @retval      无
+ * @brief 设置 LCD 显示方向并刷新分辨率参数。
+ *
+ * @param[in] dir 显示方向，0 竖屏；1 横屏
+ * @note 内部按驱动 IC 重设 wramcmd/setxcmd/setycmd 与宽高，末尾调用
+ *       lcd_scan_dir 恢复默认扫描方向；切换方向后需重画整屏。
  */
 void lcd_display_dir(uint8_t dir)
 {
@@ -542,12 +555,13 @@ void lcd_display_dir(uint8_t dir)
 }
 
 /**
- * @brief       设置窗口(对RGB屏无效), 并自动设置画点坐标到窗口左上角(sx,sy).
- * @param       sx,sy:窗口起始坐标(左上角)
- * @param       width,height:窗口宽度和高度,必须大于0!!
- *   @note      窗体大小:width*height.
+ * @brief 设置显存开窗区域，并把光标移到窗口左上角。
  *
- * @retval      无
+ * @param[in] sx     窗口左上角横坐标，0~lcddev.width-1
+ * @param[in] sy     窗口左上角纵坐标，0~lcddev.height-1
+ * @param[in] width  窗口宽度（像素），必须大于 0
+ * @param[in] height 窗口高度（像素），必须大于 0
+ * @note 对 RGB 屏无效；开窗后连续写 GRAM 只在 width*height 范围内回卷。
  */
 void lcd_set_window(uint16_t sx, uint16_t sy, uint16_t width, uint16_t height)
 {
@@ -606,12 +620,12 @@ void lcd_set_window(uint16_t sx, uint16_t sy, uint16_t width, uint16_t height)
 }
 
 /**
- * @brief       把一组引脚配置成 FSMC 复用（AF12）
- * @param       port: GPIO 端口
- * @param       pins: 引脚位掩码（GPIO_Pin_x 的按位或）
- * @retval      无
- * @note        标准库的 GPIO_PinAFConfig 一次只接受一个 PinSource，这里按位展开；
- *              只配置传入的引脚，不做整端口 DeInit，避免波及四键、电机与 LED。
+ * @brief 把一组引脚逐个配置为 FSMC 复用功能（AF12）。
+ *
+ * @param[in] port GPIO 端口基地址，如 GPIOD、GPIOE
+ * @param[in] pins 引脚位掩码，GPIO_Pin_x 按位或，仅 bit0~bit15 有效
+ * @note 标准库 GPIO_PinAFConfig 一次只接受一个 PinSource，故按位展开；
+ *       只配置传入的引脚，不做整端口 DeInit，避免波及四键、电机与 LED。
  */
 static void lcd_fsmc_af_config(GPIO_TypeDef *port, uint16_t pins)
 {
@@ -627,14 +641,12 @@ static void lcd_fsmc_af_config(GPIO_TypeDef *port, uint16_t pins)
 }
 
 /**
- * @brief       初始化LCD
- *   @note      该初始化函数可以初始化各种型号的LCD(详见本.c文件最前面的描述)
- *              移植说明：原 HAL 版走 SRAM 句柄 + 引脚回调初始化，本工程改用
- *              标准外设库 FSMC_NORSRAMInit + FSMC_NORSRAMCmd 等价实现；
- *              时序照参考例程的保守值，不照搬初始化末尾的提速重配。
+ * @brief 初始化 LCD：时钟、GPIO、FSMC 时序、读 ID 并加载对应 IC 的初始化序列。
  *
- * @param       无
- * @retval      无
+ * @note 自动识别 ILI9341/NT35310/NT35510/SSD1963/ST7789/ST7796/ILI9806，识别
+ *       结果存入 lcddev.id；原 HAL 版的 SRAM 句柄初始化已改为标准外设库
+ *       FSMC_NORSRAMInit + FSMC_NORSRAMCmd，时序取保守值、不做末尾提速重配。
+ *       含 50 ms 上电等待，总耗时数十毫秒，只在上电阶段调用一次。
  */
 void lcd_init(void)
 {
@@ -855,9 +867,10 @@ void lcd_init(void)
 }
 
 /**
- * @brief       清屏函数
- * @param       color: 要清屏的颜色
- * @retval      无
+ * @brief 用单色清空整个屏幕。
+ *
+ * @param[in] color 填充颜色，RGB565，如 WHITE、BLACK、BLUE
+ * @note 逐点写 GRAM，480x800 屏约 38 万次写，耗时数十毫秒，勿在中断中调用。
  */
 void lcd_clear(uint16_t color)
 {
@@ -875,10 +888,14 @@ void lcd_clear(uint16_t color)
 }
 
 /**
- * @brief       在指定区域内填充单个颜色
- * @param       (sx,sy),(ex,ey):填充矩形对角坐标,区域大小为:(ex - sx + 1) * (ey - sy + 1)
- * @param       color:  要填充的颜色(32位颜色,方便兼容LTDC)
- * @retval      无
+ * @brief 在矩形区域内填充单个颜色。
+ *
+ * @param[in] sx    矩形起始横坐标（左上角），0~lcddev.width-1
+ * @param[in] sy    矩形起始纵坐标（左上角），0~lcddev.height-1
+ * @param[in] ex    矩形结束横坐标（右下角），需 >= sx
+ * @param[in] ey    矩形结束纵坐标（右下角），需 >= sy
+ * @param[in] color 填充颜色，RGB565（32 位入参兼容 LTDC）
+ * @note 区域大小为 (ex-sx+1)*(ey-sy+1)；逐行重设光标，函数内不校验越界。
  */
 void lcd_fill(uint16_t sx, uint16_t sy, uint16_t ex, uint16_t ey, uint32_t color)
 {
@@ -899,10 +916,14 @@ void lcd_fill(uint16_t sx, uint16_t sy, uint16_t ex, uint16_t ey, uint32_t color
 }
 
 /**
- * @brief       在指定区域内填充指定颜色块
- * @param       (sx,sy),(ex,ey):填充矩形对角坐标,区域大小为:(ex - sx + 1) * (ey - sy + 1)
- * @param       color: 要填充的颜色数组首地址
- * @retval      无
+ * @brief 在矩形区域内填充一块颜色数据。
+ *
+ * @param[in] sx    矩形起始横坐标（左上角），0~lcddev.width-1
+ * @param[in] sy    矩形起始纵坐标（左上角），0~lcddev.height-1
+ * @param[in] ex    矩形结束横坐标（右下角），需 >= sx
+ * @param[in] ey    矩形结束纵坐标（右下角），需 >= sy
+ * @param[in] color 颜色数组首地址，行优先排列，长度至少 (ex-sx+1)*(ey-sy+1)
+ * @note 函数内不校验数组长度，调用者必须保证足够，否则越界读。
  */
 void lcd_color_fill(uint16_t sx, uint16_t sy, uint16_t ex, uint16_t ey, uint16_t *color)
 {
@@ -925,11 +946,14 @@ void lcd_color_fill(uint16_t sx, uint16_t sy, uint16_t ex, uint16_t ey, uint16_t
 }
 
 /**
- * @brief       画线
- * @param       x1,y1: 起点坐标
- * @param       x2,y2: 终点坐标
- * @param       color: 线的颜色
- * @retval      无
+ * @brief 画一条任意方向的直线（Bresenham 算法）。
+ *
+ * @param[in] x1    起点横坐标，0~lcddev.width-1
+ * @param[in] y1    起点纵坐标，0~lcddev.height-1
+ * @param[in] x2    终点横坐标，0~lcddev.width-1
+ * @param[in] y2    终点纵坐标，0~lcddev.height-1
+ * @param[in] color 线的颜色，RGB565
+ * @note 逐点调用 lcd_draw_point，耗时与像素点数成正比，函数内不裁剪越界点。
  */
 void lcd_draw_line(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2, uint16_t color)
 {
@@ -999,11 +1023,13 @@ void lcd_draw_line(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2, uint16_t 
 }
 
 /**
- * @brief       画水平线
- * @param       x,y   : 起点坐标
- * @param       len   : 线长度
- * @param       color : 矩形的颜色
- * @retval      无
+ * @brief 画一条水平线。
+ *
+ * @param[in] x     起始横坐标，0~lcddev.width-1
+ * @param[in] y     纵坐标，0~lcddev.height-1
+ * @param[in] len   线长度（像素数），0 表示不画
+ * @param[in] color 线的颜色，RGB565
+ * @note len 为 0 或起点越界时直接返回；内部转调 lcd_fill 完成填充。
  */
 void lcd_draw_hline(uint16_t x, uint16_t y, uint16_t len, uint16_t color)
 {
@@ -1016,11 +1042,14 @@ void lcd_draw_hline(uint16_t x, uint16_t y, uint16_t len, uint16_t color)
 }
 
 /**
- * @brief       画矩形
- * @param       x1,y1: 起点坐标
- * @param       x2,y2: 终点坐标
- * @param       color: 矩形的颜色
- * @retval      无
+ * @brief 画矩形边框（不填充）。
+ *
+ * @param[in] x1    起始横坐标（左上角），0~lcddev.width-1
+ * @param[in] y1    起始纵坐标（左上角），0~lcddev.height-1
+ * @param[in] x2    结束横坐标（右下角），需 >= x1
+ * @param[in] y2    结束纵坐标（右下角），需 >= y1
+ * @param[in] color 边框颜色，RGB565
+ * @note 由 4 条 lcd_draw_line 组成，四个角上的像素会被重复绘制。
  */
 void lcd_draw_rectangle(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2, uint16_t color)
 {
@@ -1031,11 +1060,13 @@ void lcd_draw_rectangle(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2, uint
 }
 
 /**
- * @brief       画圆
- * @param       x0,y0 : 圆中心坐标
- * @param       r     : 半径
- * @param       color : 圆的颜色
- * @retval      无
+ * @brief 画圆环（不填充）。
+ *
+ * @param[in] x0    圆心横坐标，0~lcddev.width-1
+ * @param[in] y0    圆心纵坐标，0~lcddev.height-1
+ * @param[in] r     半径（像素），0~255，需保证整圆不出屏
+ * @param[in] color 圆的颜色，RGB565
+ * @note 用 Bresenham 算法一次画 8 个对称点，越界点由 lcd_draw_point 自行丢弃。
  */
 void lcd_draw_circle(uint16_t x0, uint16_t y0, uint8_t r, uint16_t color)
 {
@@ -1072,11 +1103,13 @@ void lcd_draw_circle(uint16_t x0, uint16_t y0, uint8_t r, uint16_t color)
 }
 
 /**
- * @brief       填充实心圆
- * @param       x,y  : 圆中心坐标
- * @param       r    : 半径
- * @param       color: 圆的颜色
- * @retval      无
+ * @brief 画实心圆。
+ *
+ * @param[in] x     圆心横坐标，0~lcddev.width-1
+ * @param[in] y     圆心纵坐标，0~lcddev.height-1
+ * @param[in] r     半径（像素），0~lcddev.width/2
+ * @param[in] color 填充颜色，RGB565
+ * @note 按行调用 lcd_draw_hline 填充，圆弧边界用 707/1000 近似，非严格圆。
  */
 void lcd_fill_circle(uint16_t x, uint16_t y, uint16_t r, uint16_t color)
 {
@@ -1108,13 +1141,15 @@ void lcd_fill_circle(uint16_t x, uint16_t y, uint16_t r, uint16_t color)
 }
 
 /**
- * @brief       在指定位置显示一个字符
- * @param       x,y  : 坐标
- * @param       chr  : 要显示的字符:" "--->"~"
- * @param       size : 字体大小 12/16/24/32
- * @param       mode : 叠加方式(1); 非叠加方式(0);
- * @param       color : 字符的颜色;
- * @retval      无
+ * @brief 在指定位置显示一个 ASCII 字符。
+ *
+ * @param[in] x     左上角横坐标，0~lcddev.width-1
+ * @param[in] y     左上角纵坐标，0~lcddev.height-1
+ * @param[in] chr   待显示字符，取值 ' '~'~'
+ * @param[in] size  字体大小，仅支持 12/16/24/32
+ * @param[in] mode  叠加方式，0 非叠加（无效点画背景色）；1 叠加（只画有效点）
+ * @param[in] color 字符颜色，RGB565
+ * @note size 不在 12/16/24/32 之内直接返回；绘制越出屏幕右下边界时截断。
  */
 void lcd_show_char(uint16_t x, uint16_t y, char chr, uint8_t size, uint8_t mode, uint16_t color)
 {
@@ -1185,10 +1220,12 @@ void lcd_show_char(uint16_t x, uint16_t y, char chr, uint8_t size, uint8_t mode,
 }
 
 /**
- * @brief       平方函数, m^n
- * @param       m: 底数
- * @param       n: 指数
- * @retval      m的n次方
+ * @brief 计算 m 的 n 次方。
+ *
+ * @param[in] m 底数，0~255
+ * @param[in] n 指数，0~255，取 0 时返回 1
+ * @return m^n 的结果，超出 32 位无符号范围时按溢出回绕
+ * @note 仅供 lcd_show_num/lcd_show_xnum 取十进制位权使用。
  */
 static uint32_t lcd_pow(uint8_t m, uint8_t n)
 {
@@ -1203,13 +1240,15 @@ static uint32_t lcd_pow(uint8_t m, uint8_t n)
 }
 
 /**
- * @brief       显示len个数字
- * @param       x,y : 起始坐标
- * @param       num : 数值(0 ~ 2^32)
- * @param       len : 显示数字的位数
- * @param       size: 选择字体 12/16/24/32
- * @param       color : 数字的颜色;
- * @retval      无
+ * @brief 显示固定位数的十进制数，高位 0 显示为空格。
+ *
+ * @param[in] x     起始横坐标，0~lcddev.width-1
+ * @param[in] y     起始纵坐标，0~lcddev.height-1
+ * @param[in] num   待显示数值，0~0xFFFFFFFF
+ * @param[in] len   显示位数，1~10
+ * @param[in] size  字体大小，仅支持 12/16/24/32
+ * @param[in] color 数字颜色，RGB565
+ * @note 字符横向步进为 size/2；首个非零位之前的 0 补空格，避免前导零。
  */
 void lcd_show_num(uint16_t x, uint16_t y, uint32_t num, uint8_t len, uint8_t size, uint16_t color)
 {
@@ -1238,17 +1277,16 @@ void lcd_show_num(uint16_t x, uint16_t y, uint32_t num, uint8_t len, uint8_t siz
 }
 
 /**
- * @brief       扩展显示len个数字(高位是0也显示)
- * @param       x,y : 起始坐标
- * @param       num : 数值(0 ~ 2^32)
- * @param       len : 显示数字的位数
- * @param       size: 选择字体 12/16/24/32
- * @param       mode: 显示模式
- *              [7]:0,不填充;1,填充0.
- *              [6:1]:保留
- *              [0]:0,非叠加显示;1,叠加显示.
- * @param       color : 数字的颜色;
- * @retval      无
+ * @brief 显示固定位数的十进制数，可指定高位补 0 或补空格。
+ *
+ * @param[in] x     起始横坐标，0~lcddev.width-1
+ * @param[in] y     起始纵坐标，0~lcddev.height-1
+ * @param[in] num   待显示数值，0~0xFFFFFFFF
+ * @param[in] len   显示位数，1~10
+ * @param[in] size  字体大小，仅支持 12/16/24/32
+ * @param[in] mode  显示模式：bit7=1 高位补 0、bit7=0 补空格；bit0=1 叠加显示；其余位保留
+ * @param[in] color 数字颜色，RGB565
+ * @note 字符横向步进为 size/2；与 lcd_show_num 的区别是允许高位补 0。
  */
 void lcd_show_xnum(uint16_t x, uint16_t y, uint32_t num, uint8_t len, uint8_t size, uint8_t mode, uint16_t color)
 {
@@ -1286,13 +1324,16 @@ void lcd_show_xnum(uint16_t x, uint16_t y, uint32_t num, uint8_t len, uint8_t si
 }
 
 /**
- * @brief       显示字符串
- * @param       x,y         : 起始坐标
- * @param       width,height: 区域大小
- * @param       size        : 选择字体 12/16/24/32
- * @param       p           : 字符串首地址
- * @param       color       : 字符串的颜色;
- * @retval      无
+ * @brief 在指定区域内显示字符串，超宽自动换行。
+ *
+ * @param[in] x      区域起始横坐标（左上角），0~lcddev.width-1
+ * @param[in] y      区域起始纵坐标（左上角），0~lcddev.height-1
+ * @param[in] width  区域宽度（像素），需大于 0
+ * @param[in] height 区域高度（像素），需大于 0
+ * @param[in] size   字体大小，仅支持 12/16/24/32
+ * @param[in] p      字符串首地址，以 '\0' 结尾，遇到非打印字符即停止
+ * @param[in] color  字符串颜色，RGB565
+ * @note 每行高度为 size，超出行高即停止绘制；按非叠加方式清背景。
  */
 void lcd_show_string(uint16_t x, uint16_t y, uint16_t width, uint16_t height, uint8_t size, char *p, uint16_t color)
 {

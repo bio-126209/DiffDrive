@@ -154,7 +154,6 @@ typedef struct
 /**
   * @brief  初始化遥测模块：生成 boot_id、解析上报主题、确保 DWT 就绪、配置 DHT11 引脚。
   *
-  * @param  无
   *   
   * @retval 无
   */
@@ -164,7 +163,6 @@ void         App_Telemetry_Init(void);
   * @brief  创建遥测任务（优先级 1、栈 512 words、周期 1 s）与 DHT11 采集任务
   *         （优先级 4、栈 256 words、周期 5 s）。
   *
-  * @param  无
   *   
   * @retval pdPASS = 创建成功；其它 = 失败，调用方按任务创建故障处理。
   */
@@ -180,7 +178,7 @@ BaseType_t   App_Telemetry_DhtTaskCreate(void);
 /**
   * @brief  读一份运行统计副本（含任务栈高水位）。
   *
-  * @param  out  输出结构，NULL 时直接返回
+  * @param[out] out  输出结构，NULL 时直接返回
   *   
   * @retval 无
   */
@@ -189,9 +187,9 @@ void         App_Telemetry_GetStats(App_Telemetry_Stats_t *out);
 /**
   * @brief  读取 DHT11 缓存温度/湿度，供屏幕显示（T026/V1 新增）。
   *
-  * @param  t_x10  温度输出（×10 ℃），可为 NULL
-  * @param  h_x10  湿度输出（×10 %RH），可为 NULL
-  * @param  ok     有效性输出：1 = 有效；0 = 从未采集到或已超时，可为 NULL
+  * @param[out] t_x10  温度输出（×10 ℃），可为 NULL
+  * @param[out] h_x10  湿度输出（×10 %RH），可为 NULL
+  * @param[out] ok     有效性输出：1 = 有效；0 = 从未采集到或已超时，可为 NULL
   *
   * @retval 无
   */

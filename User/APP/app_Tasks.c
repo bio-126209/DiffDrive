@@ -30,11 +30,10 @@ const char *      g_app_fault_task     = NULL;  /* 栈溢出钩子记录的越�
 /**
   * @brief  记录首个故障码并关断执行机构，然后返回调用方（用于可继续的故障）。
   *  
-  * @param  code  故障码，取 APP_FAULT_xxx
-  * @param  file  触发位置的文件名，通常传 __FILE__
-  * @param  line  触发位置的行号，通常传 __LINE__
+  * @param[in] code  故障码，取 APP_FAULT_xxx
+  * @param[in] file  触发位置的文件名，通常传 __FILE__
+  * @param[in] line  触发位置的行号，通常传 __LINE__
   *   
-  * @retval 无
   */
 void App_Tasks_Fault(uint32_t code, const char *file, unsigned long line)
 {
@@ -51,9 +50,9 @@ void App_Tasks_Fault(uint32_t code, const char *file, unsigned long line)
 /**
   * @brief  记录故障、关断执行机构后原地停机不再返回。
   *  
-  * @param  code  故障码，取 APP_FAULT_xxx
-  * @param  file  触发位置的文件名，通常传 __FILE__
-  * @param  line  触发位置的行号，通常传 __LINE__
+  * @param[in] code  故障码，取 APP_FAULT_xxx
+  * @param[in] file  触发位置的文件名，通常传 __FILE__
+  * @param[in] line  触发位置的行号，通常传 __LINE__
   *   
   * @retval 无（不返回）
   */
@@ -72,7 +71,6 @@ void App_Tasks_FaultStop(uint32_t code, const char *file, unsigned long line)
 
 /**
   * @brief  堆分配失败钩子（configUSE_MALLOC_FAILED_HOOK = 1）。
-  * @param  无
   * @retval 无（不返回）
   */
 void vApplicationMallocFailedHook(void)
@@ -82,8 +80,8 @@ void vApplicationMallocFailedHook(void)
 
 /**
   * @brief  任务栈溢出钩子（configCHECK_FOR_STACK_OVERFLOW = 2）。
-  * @param  xTask       溢出任务句柄
-  * @param  pcTaskName  溢出任务名（仅记录，不解引用其他字段）
+  * @param[in] xTask       溢出任务句柄
+  * @param[in,out] pcTaskName  溢出任务名（仅记录，不解引用其他字段）
   * @retval 无（不返回）
   */
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
@@ -96,8 +94,8 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
 
 /**
   * @brief  configASSERT 的实现（声明在 User/FreeRTOSConfig.h）。
-  * @param  pcFile  触发断言的文件（__FILE__）
-  * @param  ulLine  触发行号（__LINE__）
+  * @param[in] pcFile  触发断言的文件（__FILE__）
+  * @param[in] ulLine  触发行号（__LINE__）
   * @retval 无（不返回）
   */
 void vAssertCalled(const char *pcFile, unsigned long ulLine)

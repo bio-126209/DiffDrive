@@ -137,8 +137,6 @@
   *   - 正常运行（跳转成功）：0x08020000
   *   - 若仍从 0x08000000 启动：0x08000000，说明链接或偏移没生效
   *
-  * @param  无
-  * @retval 无
   */
 static void App_PrintBootInfo(void)
 {
@@ -182,9 +180,7 @@ static void App_PrintBootInfo(void)
 /**
   * @brief  在调度器启动前按开关顺序初始化板级、调试串口、LCD 测试、LVGL、IMU 与网络。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void App_Init(void)
 {
@@ -376,7 +372,6 @@ void App_Init(void)
 /**
   * @brief  按固定顺序创建全部应用任务，任一失败即记录故障并中止后续创建。
   *  
-  * @param  无
   *   
   * @retval pdPASS = 全部任务创建成功；否则为失败任务的错误码。
   */
@@ -640,7 +635,6 @@ BaseType_t App_CreateTasks(void)
 /**
   * @brief  调度器返回时的兜底处理：按致命故障停机。
   *  
-  * @param  无
   *   
   * @retval 无（不返回）
   */

@@ -34,10 +34,11 @@
 #define BOOT_USART_TC_SPIN        1000000U
 
 /**
-  * @brief  USART1 引脚配置：PA9 = TX、PA10 = RX，复用推挽输出 + 上拉输入
-  * @note   引脚与复用号（AF7）写死在本文件，不依赖 APP 的 Usart1 模块，
-  *         这样 Boot 与 APP 可以各自独立编译、互不牵连。
-  */
+ * @brief  配置 USART1 引脚 PA9(TX)/PA10(RX) 为复用推挽输出 + 上拉输入。
+ *
+ * @note   引脚与复用号 AF7 写死在本文件，不依赖 APP 的 Usart1 模块，
+ *         这样 Boot 与 APP 可以各自独立编译、互不牵连。
+ */
 static void Boot_Usart_GpioInit(void)
 {
     GPIO_InitTypeDef gpio;  /* PA9/PA10 复用推挽配置（AF7 = USART1） */
@@ -56,11 +57,12 @@ static void Boot_Usart_GpioInit(void)
 }
 
 /**
-  * @brief  以指定波特率初始化 USART1（8N1、无流控、不开中断）
-  * @param  baudrate 波特率，Boot 固定用 BOOT_USART_BAUDRATE = 115200
-  * @note   先配 GPIO 再配外设；接收走轮询、不注册 NVIC，
-  *         因此跳转 APP 前不需要额外反注册中断。
-  */
+ * @brief  以指定波特率初始化 USART1（8N1、无流控、不开中断）。
+ *
+ * @param[in]  baudrate  波特率；传 0 时回落到 BOOT_USART_BAUDRATE（115200）。
+ * @note   先配 GPIO 再配外设；接收走轮询、不注册 NVIC，
+ *         因此跳转 APP 前不需要额外反注册中断。
+ */
 void Boot_Usart_Init(uint32_t baudrate)
 {
     USART_InitTypeDef usart;  /* 串口参数结构：115200 / 8N1 / 无流控 / 收发均开 */
@@ -87,9 +89,10 @@ void Boot_Usart_Init(uint32_t baudrate)
 }
 
 /**
-  * @brief  关掉 USART1：停接收、关外设、清 NVIC 挂起
-  * @note   跳转 APP 前调用；APP 会按自己的配置重新初始化串口。
-  */
+ * @brief  关掉 USART1：停接收中断、关外设、清 NVIC 挂起。
+ *
+ * @note   跳转 APP 前调用；APP 会按自己的配置重新初始化串口。
+ */
 void Boot_Usart_Deinit(void)
 {
     USART_ITConfig(BOOT_USART_PERIPH, USART_IT_RXNE, DISABLE);
@@ -99,10 +102,11 @@ void Boot_Usart_Deinit(void)
 }
 
 /**
-  * @brief  阻塞发送一个字节
-  * @param  byte 待发送字节
-  * @note   等 TXE 带自旋上限，串口被外部拉死时不会永久卡住 Boot。
-  */
+ * @brief  阻塞发送一个字节。
+ *
+ * @param[in]  byte  待发送字节。
+ * @note   等 TXE 带自旋上限，串口被外部拉死时不会永久卡住 Boot。
+ */
 void Boot_Usart_PutByte(uint8_t byte)
 {
     uint32_t spin = 0U;  /* TXE 等待计数，达到上限就强制发送，避免 TX 脚异常时死等 */
@@ -116,9 +120,11 @@ void Boot_Usart_PutByte(uint8_t byte)
 }
 
 /**
-  * @brief  发送以 0 结尾的字符串
-  * @param  str 字符串；NULL 直接返回
-  */
+ * @brief  发送以 '\0' 结尾的字符串。
+ *
+ * @param[in]  str  待发送字符串；NULL 直接返回。
+ * @note   逐字节调用 Boot_Usart_PutByte()，内部按 TXE 自旋上限节流。
+ */
 void Boot_Usart_Puts(const char *str)
 {
     if (str == 0)
@@ -133,9 +139,11 @@ void Boot_Usart_Puts(const char *str)
 }
 
 /**
-  * @brief  等待发送移位寄存器彻底空（TC 置位）
-  * @note   打印完关键信息或跳转前调用，避免最后一个字节被截断。
-  */
+ * @brief  等待发送移位寄存器彻底空（TC 置位）。
+ *
+ * @note   打印完关键信息或跳转前调用，避免最后一个字节被截断；
+ *         同样带自旋上限，超时放弃等待。
+ */
 void Boot_Usart_Flush(void)
 {
     uint32_t spin = 0U;  /* TC 等待计数，达到上限直接返回，只用于跳转前确保最后一字节移出 */
@@ -148,9 +156,10 @@ void Boot_Usart_Flush(void)
 }
 
 /**
-  * @brief  查询接收寄存器是否有数据
-  * @retval 1 = 有字节可读，0 = 无
-  */
+ * @brief  查询接收寄存器是否有数据（RXNE）。
+ *
+ * @return 1 有字节可读；0 无数据。
+ */
 uint8_t Boot_Usart_RxReady(void)
 {
     if (USART_GetFlagStatus(BOOT_USART_PERIPH, USART_FLAG_RXNE) != RESET)
@@ -161,10 +170,11 @@ uint8_t Boot_Usart_RxReady(void)
 }
 
 /**
-  * @brief  读一个字节
-  * @param  byte 输出缓冲；NULL 时只把数据取走丢弃
-  * @retval 1 = 读到，0 = 当前无数据
-  */
+ * @brief  读一个字节。
+ *
+ * @param[out]  byte  输出缓冲；NULL 时直接返回 0，不取数据。
+ * @return 1 读到并写入 *byte；0 当前无数据或 byte 为 NULL。
+ */
 uint8_t Boot_Usart_ReadByte(uint8_t *byte)
 {
     if (byte == 0)
@@ -181,12 +191,14 @@ uint8_t Boot_Usart_ReadByte(uint8_t *byte)
 
 /* MicroLIB 下 printf 的重定向出口 */
 /**
-  * @brief  MicroLIB 的字符输出重定向，让 printf 直接走 USART1
-  * @param  ch 字符
-  * @param  f  文件句柄（忽略）
-  * @retval 写出的字符
-  * @note   只有 Boot 用这个重定向；APP 侧有自己的日志模块，不共用。
-  */
+ * @brief  把 printf 的字符输出重定向到 USART1（PA9 / 115200 8N1）。
+ *
+ * @param[in]  ch  待输出字符（MicroLIB 逐字符回调）。
+ * @param[in]  f   文件句柄，未使用。
+ * @return 写出的字符本身，满足标准 fputc 语义。
+ * @note   只有 Boot 用这个重定向；Boot 的全部 printf 最终都从 USART1 的
+ *         PA9 脚（经 P10 跳线到 CH340C）发出，APP 侧有自己的日志模块，不共用。
+ */
 int fputc(int ch, FILE *f)
 {
     (void)f;

@@ -94,7 +94,7 @@ void           DHT11_Init(void);
   * @note   RTOS 下传入 vTaskDelay 的包装即可；传 NULL 恢复忙等（仅裸机调试用）。
   *         只影响 DHT11_Read() 的轮询间隔，不影响任何硬件时序。
   *
-  * @param  fn  等待函数，NULL 表示恢复内部忙等
+  * @param[in] fn  等待函数，NULL 表示恢复内部忙等
   *
   * @retval 无
   */
@@ -113,8 +113,8 @@ void           DHT11_GetStats(DHT11_Stats_t *stats);
   *         `DHT11_Init()`。`high_level == 0` 说明总线被外部拉死；
   *         `high_level == 1 且 low_level == 0` 说明引脚电气通路正常。
   *
-  * @param  low_level   输出：主动拉低期间读回的电平，0 = 被拉低，1 = 仍为高
-  * @param  high_level  输出：释放期间读回的电平，1 = 上拉正常，0 = 被外部拉死
+  * @param[out] low_level   输出：主动拉低期间读回的电平，0 = 被拉低，1 = 仍为高
+  * @param[out] high_level  输出：释放期间读回的电平，1 = 上拉正常，0 = 被外部拉死
   *
   * @retval 1 = 电气正常；0 = 异常
   */
@@ -122,14 +122,12 @@ uint8_t        DHT11_BusSelfTest(uint8_t *low_level, uint8_t *high_level);
 
 /**
   * @brief  EXTI9_5 中断入口，由 stm32f4xx_it.c 的 EXTI9_5_IRQHandler 调用。
-  * @param  无
   * @retval 无
   */
 void           DHT11_ExtiIrqHandler(void);
 
 /**
   * @brief  TIM6 中断入口，由 stm32f4xx_it.c 的 TIM6_DAC_IRQHandler 调用。
-  * @param  无
   * @retval 无
   */
 void           DHT11_TimIrqHandler(void);

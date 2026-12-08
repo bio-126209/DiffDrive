@@ -104,12 +104,11 @@ static uint8_t s_motor_enabled = 0U;
 /**
   * @brief  按方向设置某一路的 IN1/IN2 电平组合。
   *  
-  * @param  port  该路方向引脚所在端口
-  * @param  in1_pin  IN1 引脚号
-  * @param  in2_pin  IN2 引脚号
-  * @param  forward  1 = 正转，0 = 反转
+  * @param[in] port  该路方向引脚所在端口
+  * @param[in] in1_pin  IN1 引脚号
+  * @param[in] in2_pin  IN2 引脚号
+  * @param[in] forward  1 = 正转，0 = 反转
   *   
-  * @retval 无
   */
 static void Motor_ApplyDirection(GPIO_TypeDef *port, uint16_t in1_pin,
                                  uint16_t in2_pin, uint8_t forward)
@@ -130,11 +129,10 @@ static void Motor_ApplyDirection(GPIO_TypeDef *port, uint16_t in1_pin,
 /**
   * @brief  把某一路的 IN1/IN2 同时拉低，进入停止（惰行）状态。
   *  
-  * @param  port  该路方向引脚所在端口
-  * @param  in1_pin  IN1 引脚号
-  * @param  in2_pin  IN2 引脚号
+  * @param[in] port  该路方向引脚所在端口
+  * @param[in] in1_pin  IN1 引脚号
+  * @param[in] in2_pin  IN2 引脚号
   *   
-  * @retval 无
   */
 static void Motor_ClearDirection(GPIO_TypeDef *port, uint16_t in1_pin, uint16_t in2_pin)
 {
@@ -146,9 +144,8 @@ static void Motor_ClearDirection(GPIO_TypeDef *port, uint16_t in1_pin, uint16_t 
 /**
   * @brief  控制驱动芯片的 STBY 引脚，决定功率级是否工作。
   *  
-  * @param  enable  1 = 退出待机，0 = 进入待机
+  * @param[in] enable  1 = 退出待机，0 = 进入待机
   *   
-  * @retval 无
   */
 static void Motor_SetStandby(uint8_t enable)
 {
@@ -166,10 +163,9 @@ static void Motor_SetStandby(uint8_t enable)
 /**
   * @brief  直接写某一路 PWM 通道的比较值。
   *  
-  * @param  channel  PWM 通道号（对应 TIM 通道）
-  * @param  compare  比较值，范围由自动重装值决定
+  * @param[in] channel  PWM 通道号（对应 TIM 通道）
+  * @param[in] compare  比较值，范围由自动重装值决定
   *   
-  * @retval 无
   */
 static void Motor_SetCompare(uint8_t channel, uint16_t compare)
 {
@@ -190,8 +186,8 @@ static void Motor_SetCompare(uint8_t channel, uint16_t compare)
 /**
   * @brief  把带符号占空比换算成方向与比较值并下发到某一路。
   *  
-  * @param  channel  PWM 通道号
-  * @param  duty_percent  带符号占空比，正负表示方向，0 表示停止
+  * @param[in] channel  PWM 通道号
+  * @param[in] duty_percent  带符号占空比，正负表示方向，0 表示停止
   *   
   * @retval MOTOR_OK 表示已下发；其它值表示未初始化或参数越界
   */
@@ -275,9 +271,7 @@ static Motor_Status_t Motor_SetChannelDuty(uint8_t channel, int16_t duty_percent
 /**
   * @brief  初始化方向、STBY 与 PWM 定时器，进入待机且输出为 0 的安全状态。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void Motor_Init(void)
 {
@@ -358,9 +352,7 @@ void Motor_Init(void)
 /**
   * @brief  安全关断：两路占空比清零并进入待机，可在初始化前后调用。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void Motor_SafeOff(void)
 {
@@ -411,7 +403,6 @@ void Motor_SafeOff(void)
 /**
   * @brief  退出待机并允许输出，仅在初始化完成后生效。
   *  
-  * @param  无
   *   
   * @retval 1 = 已使能；0 = 未初始化或使能失败
   */
@@ -430,9 +421,7 @@ uint8_t Motor_Enable(void)
 /**
   * @brief  进入待机并清零两路输出。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void Motor_Disable(void)
 {
@@ -454,9 +443,7 @@ void Motor_Disable(void)
 /**
   * @brief  两路同时停止并清零输出，保留使能状态不变。
   *  
-  * @param  无
   *   
-  * @retval 无
   */
 void Motor_AllOff(void)
 {
@@ -472,7 +459,6 @@ void Motor_AllOff(void)
 /**
   * @brief  查询电机模块是否已完成初始化。
   *  
-  * @param  无
   *   
   * @retval 1 = 已初始化；0 = 未初始化
   */
@@ -484,7 +470,6 @@ uint8_t Motor_IsReady(void)
 /**
   * @brief  查询功率级当前是否处于使能状态。
   *  
-  * @param  无
   *   
   * @retval 1 = 已使能；0 = 待机
   */
@@ -500,7 +485,7 @@ uint8_t Motor_IsEnabled(void)
 /**
   * @brief  设置 B 路带符号占空比（正负表示方向）。
   *  
-  * @param  duty_percent  带符号占空比，范围由实现限幅
+  * @param[in] duty_percent  带符号占空比，范围由实现限幅
   *   
   * @retval MOTOR_OK 表示已下发；其它值表示未初始化或参数越界
   */
@@ -512,7 +497,6 @@ Motor_Status_t MotorB_SetDuty(int16_t duty_percent)
 /**
   * @brief  停止 B 路输出。
   *  
-  * @param  无
   *   
   * @retval MOTOR_OK 表示已停止；其它值表示未初始化
   */
@@ -524,7 +508,6 @@ Motor_Status_t MotorB_Stop(void)
 /**
   * @brief  读取 B 路上一次下发的带符号占空比。
   *  
-  * @param  无
   *   
   * @retval 带符号占空比，未初始化时为 0
   */
@@ -536,7 +519,7 @@ int16_t MotorB_GetDuty(void)
 /**
   * @brief  设置 C 路带符号占空比（正负表示方向）。
   *  
-  * @param  duty_percent  带符号占空比，范围由实现限幅
+  * @param[in] duty_percent  带符号占空比，范围由实现限幅
   *   
   * @retval MOTOR_OK 表示已下发；其它值表示未初始化或参数越界
   */
@@ -548,7 +531,6 @@ Motor_Status_t MotorC_SetDuty(int16_t duty_percent)
 /**
   * @brief  停止 C 路输出。
   *  
-  * @param  无
   *   
   * @retval MOTOR_OK 表示已停止；其它值表示未初始化
   */
@@ -560,7 +542,6 @@ Motor_Status_t MotorC_Stop(void)
 /**
   * @brief  读取 C 路上一次下发的带符号占空比。
   *  
-  * @param  无
   *   
   * @retval 带符号占空比，未初始化时为 0
   */

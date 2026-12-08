@@ -54,7 +54,7 @@ volatile uint32_t g_app_led_timing_tick_delta_max = 0U;           /* 差值最�
 /**
   * @brief  红灯任务：按固定周期翻转红灯，作为系统心跳指示。
   *  
-  * @param  pvParameters  FreeRTOS 传入的任务参数，未使用
+  * @param[in] pvParameters  FreeRTOS 传入的任务参数，未使用
   *   
   * @retval 无（任务不返回）
   */
@@ -84,7 +84,7 @@ static void App_LedRedTask(void *pvParameters)
 /**
   * @brief  绿灯任务：按固定周期翻转绿灯，指示调度器运行中。
   *  
-  * @param  pvParameters  FreeRTOS 传入的任务参数，未使用
+  * @param[in] pvParameters  FreeRTOS 传入的任务参数，未使用
   *   
   * @retval 无（任务不返回）
   */
@@ -116,7 +116,6 @@ static void App_LedGreenTask(void *pvParameters)
 /**
   * @brief  创建红、绿两个心跳任务；任一创建失败即返回错误。
   *  
-  * @param  无
   *   
   * @retval  pdPASS = 两个任务都创建成功；pdFAIL = 至少一个失败（返回码另存于 g_app_led_*_create_ret）。
   */
@@ -179,7 +178,7 @@ BaseType_t App_Led_Create(void)
   *       不打印、不建观察任务、不引入新的日志或通信。
   * 优先级/栈：沿用 APP_LED_TASK_PRIORITY(1) 与 APP_LED_TASK_STACK_WORDS(256)，不提高。
   *
-  * @param  pvParameters  FreeRTOS 传入的任务参数，未使用
+  * @param[in] pvParameters  FreeRTOS 传入的任务参数，未使用
   *
   * @retval 无（任务不返回）
   */
@@ -192,13 +191,12 @@ BaseType_t App_Led_Create(void)
 #endif
 
 /**
- * @brief  定时精度测试任务：比对 TIM14 中断计数与系统滴答
+ * @brief 定时精度测试任务：比对 TIM14 中断计数与系统滴答。
  *
- * @param[in]     pvParameters  未使用
- *
- * @retval 无
+ * @param[in]  pvParameters  未使用，固定传 NULL
+ * @return 无（任务不返回）
+ * @note 仅 APP_TIMING_TEST_ENABLE 打开时创建；用 vTaskDelayUntil 保持绝对节拍。
  */
-
 static void App_LedTimingTestTask(void *pvParameters)
 {
     TickType_t last_wake;  /* 周期基准：vTaskDelayUntil 的绝对时间表，不累积误差 */
@@ -245,7 +243,6 @@ static void App_LedTimingTestTask(void *pvParameters)
   *         调度器启动后由内核自动创建 Idle 任务；FreeRTOSConfig 里 configUSE_TIMERS=0，
   *         不存在软件定时器任务。
   *
-  * @param  无
   *
   * @retval pdPASS = 创建成功；其余为 xTaskCreate 错误码（另存 g_app_led_red_create_ret）
   */
@@ -290,10 +287,10 @@ BaseType_t App_Led_TimingTestCreate(void)
 #define APP_LED_IRQ_NVIC_PRIORITY       5U      /* = configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY */
 
 /* 观测量（声明见 app_Led.h）。只由中断写，32 位对齐，读侧撕裂也只是一次显示误差。 */
-volatile uint32_t g_app_led_irq_period_us     = 0U;
-volatile uint32_t g_app_led_irq_period_min_us = 0xFFFFFFFFUL;
-volatile uint32_t g_app_led_irq_period_max_us = 0U;
-volatile uint32_t g_app_led_irq_count         = 0U;
+volatile uint32_t g_app_led_irq_period_us     = 0U;          /**< 最近一次 TIM14 中断周期（us），DWT 实测 */
+volatile uint32_t g_app_led_irq_period_min_us = 0xFFFFFFFFUL;/**< 中断周期最小值（us），初值 0xFFFFFFFF 表示尚无样本 */
+volatile uint32_t g_app_led_irq_period_max_us = 0U;          /**< 中断周期最大值（us） */
+volatile uint32_t g_app_led_irq_count         = 0U;          /**< TIM14 更新中断累计次数 */
 
 static uint32_t s_irq_cycles_last = 0U;   /* 上一次中断的 DWT 周期数，0 = 还没有基准 */
 
@@ -305,8 +302,6 @@ static uint32_t s_irq_cycles_last = 0U;   /* 上一次中断的 DWT 周期数，
   *   10 ms 灭 = 同极性边沿 20 ms ≈ 50 Hz、占空比 50%
   *   ——与阶段 1/2 的波形判据完全一致，便于直接对比。
   *
-  * @param  无
-  * @retval 无
   */
 void TIM8_TRG_COM_TIM14_IRQHandler(void)
 {
@@ -343,7 +338,6 @@ void TIM8_TRG_COM_TIM14_IRQHandler(void)
 /**
  * @brief  启动 TIM14 定时测试中断
  *
- * @retval 无
  */
 void App_Led_TimingIrqStart(void)
 {
