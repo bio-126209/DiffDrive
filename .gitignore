@@ -30,6 +30,7 @@ Middlewares/LVGL/LVGL/demos/
 /上位机/
 /_backup_20261022/
 *.md
+!CHANGELOG.md
 *.html
 *.pdf
 *.xlsx
