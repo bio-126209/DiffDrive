@@ -27,10 +27,11 @@ Middlewares/LVGL/LVGL/demos/
 # ===== 资料、文档、脚本、工具 =====
 /资料/
 /Agent/
-/上位机/
+
 /_backup_20261022/
 *.md
 !CHANGELOG.md
+!上位机/README.md
 *.html
 *.pdf
 *.xlsx
@@ -45,5 +46,7 @@ __pycache__/
 *.pyc
 /.vscode/
 Projects/.vscode/
-dist/
+
 *.lnk
+上位机/_buildtools/__pycache__/
+上位机/__pycache__/
