@@ -6,14 +6,17 @@
   * @date    2026-12-08
   *
   * 实现要点：
-  *   - 心跳用 32 位掩码表示，报到只做一次"或"，喂狗任务每次成功后清零，
-  *     因此一轮窗口里每个任务至少要到场一次，缺一个就不喂；
+  *   - 每个任务报到时只记下自己的 tick（s_last[id]），喂狗任务每 200 ms 用
+  *     "now - s_last" 判超期，截止时间按任务周期分档；只要没有任务真的停住
+  *     就喂狗，调度抖动（低优先级被挤压）不再触发整机复位；
   *   - 喂狗任务与业务任务同优先级、200 ms 定拍，靠 vTaskDelayUntil 绝对定时，
   *     不会因为某次被抢占而累积偏移；
   *   - 放弃喂狗时只打一条日志（首次），避免在 2 s 倒计时里刷屏把日志队列塞满。
   ******************************************************************************
   */
 
+#include <stdio.h>
+#include <stdarg.h>
 #include "app_Wdg.h"
 
 #include "stm32f4xx_iwdg.h"
@@ -21,15 +24,31 @@
 #include "app_Tasks.h"
 #include "app_Log.h"
 
+
 /* 内部状态 ------------------------------------------------------------------ */
 
-static volatile uint32_t s_seen       = 0U;  /* 本轮已报到任务的位图 */
+static volatile uint32_t s_last[APP_WDG_ID_MAX];  /* 各任务最近一次报到的 tick */
 static volatile uint32_t s_feed_count = 0U;  /* 成功重装 IWDG 的次数 */
 static volatile uint32_t s_miss_count = 0U;  /* 心跳不全、放弃喂狗的次数 */
 static volatile uint8_t  s_started    = 0U;  /* IWDG 已使能 */
 static volatile uint8_t  s_miss_logged = 0U; /* 缺位日志只打一次 */
 
 static TaskHandle_t s_task = NULL;           /* 喂狗任务句柄，供调试查看 */
+
+/* 各任务的心跳截止时间（ms）：按任务周期留 10~60 倍余量，
+ * 只用来识别"真的停了"，不把调度抖动当故障。 */
+static uint32_t Wdg_Deadline(uint32_t id)
+{
+    switch (id)
+    {
+        case APP_WDG_ID_MOTOR_CTRL: return 100U;   /* 10 ms 周期 */
+        case APP_WDG_ID_LVGL:       return 200U;   /* 5 ms 周期，渲染偶尔超时 */
+        case APP_WDG_ID_IMU:        return 200U;   /* 20 ms 轮询 */
+        case APP_WDG_ID_NET:        return 600U;   /* AT 交互有百毫秒级阻塞 */
+        case APP_WDG_ID_GNSS:       return 600U;   /* 10 ms 轮询，但被 3 级任务挤压 */
+        default:                    return 1000U;
+    }
+}
 
 /* 喂狗任务 ------------------------------------------------------------------ */
 
@@ -45,8 +64,11 @@ static void App_WdgTask(void *pv_parameters)
 {
     TickType_t last_wake;   /* 绝对定时基准 */
     uint32_t   expected;    /* 期望报到掩码，编译期决定，运行期不变 */
-    uint32_t   seen;        /* 本轮快照，避免在临界区里做判断 */
-    uint32_t   missing;     /* 缺位的任务掩码，仅用于日志 */
+    uint32_t   missing;     /* 超期任务掩码，仅用于日志 */
+    uint32_t   now;         /* 本轮采样时刻 */
+    uint32_t   age;         /* 单个任务的空窗时长 */
+    uint32_t   worst;       /* 最长的空窗，便于一眼看出严重程度 */
+    uint32_t   id;          /* 遍历用 */
 
     (void)pv_parameters;
 
@@ -64,31 +86,42 @@ static void App_WdgTask(void *pv_parameters)
             continue;
         }
 
-        taskENTER_CRITICAL();
-        seen = s_seen;
-        if ((seen & expected) == expected)
-        {
-            s_seen = 0U;            /* 全部到齐：开新一轮 */
-        }
-        taskEXIT_CRITICAL();
+        now     = (uint32_t)xTaskGetTickCount();
+        missing = 0U;
+        worst   = 0U;
 
-        if ((seen & expected) == expected)
+        for (id = 0U; id < (uint32_t)APP_WDG_ID_MAX; id++)
+        {
+            if ((expected & (1UL << id)) == 0U)
+            {
+                continue;
+            }
+
+            age = now - s_last[id];
+            if (age > Wdg_Deadline(id))
+            {
+                missing |= (1UL << id);
+                if (age > worst)
+                {
+                    worst = age;
+                }
+            }
+        }
+
+        if (missing == 0U)
         {
             IWDG_ReloadCounter();
             s_feed_count++;
         }
         else
         {
-            missing = expected & ~seen;
             s_miss_count++;
 
-            /* 只在首次打印：2 s 倒计时内最多几十次，不打印会看不到现场，
-             * 每次都打又会把 256 B 的行队列灌满。 */
             if (s_miss_logged == 0U)
             {
                 s_miss_logged = 1U;
-                App_Log_Printf("wdg: 任务未报到 mask=0x%08X，停止喂狗\r\n",
-                               (unsigned int)missing);
+                App_Log_Printf("wdg: 任务超期 mask=0x%08X age=%u ms，停止喂狗\r\n",
+                               (unsigned int)missing, (unsigned int)worst);
             }
         }
     }
@@ -104,6 +137,8 @@ static void App_WdgTask(void *pv_parameters)
   */
 void App_Wdg_Init(void)
 {
+    uint32_t u;
+
     if (s_started != 0U)
     {
         return;                     /* 已启动：IWDG 无法关闭，重复配置无意义 */
@@ -115,7 +150,10 @@ void App_Wdg_Init(void)
     IWDG_ReloadCounter();           /* 先装一次，避免使能瞬间就用完旧计数值 */
     IWDG_Enable();
 
-    s_seen        = 0U;
+    for (u = 0U; u < (uint32_t)APP_WDG_ID_MAX; u++)
+    {
+        s_last[u] = 0U;
+    }
     s_feed_count  = 0U;
     s_miss_count  = 0U;
     s_miss_logged = 0U;
@@ -157,9 +195,8 @@ void App_Wdg_CheckIn(App_Wdg_Id_t id)
         return;                     /* 未启动：不记录，避免误判为已报到 */
     }
 
-    taskENTER_CRITICAL();
-    s_seen |= APP_WDG_BIT(id);
-    taskEXIT_CRITICAL();
+    /* 32 位对齐字写，Cortex-M3 上单指令完成，不会撕裂，无需临界区 */
+    s_last[(uint32_t)id] = (uint32_t)xTaskGetTickCount();
 }
 
 /**
@@ -181,12 +218,24 @@ uint32_t App_Wdg_GetMissCount(void)
 }
 
 /**
-  * @brief  读本轮已报到掩码
-  * @retval 位图；与 App_Wdg_GetExpectedMask() 相与比较即可定位缺位任务
+  * @brief  读当前未超期的任务掩码
+  * @retval 位图；与 App_Wdg_GetExpectedMask() 相与比较即可定位超期任务
   */
 uint32_t App_Wdg_GetSeenMask(void)
 {
-    return s_seen;
+    uint32_t now  = (uint32_t)xTaskGetTickCount();
+    uint32_t mask = 0U;
+    uint32_t i;
+
+    for (i = 0U; i < (uint32_t)APP_WDG_ID_MAX; i++)
+    {
+        if ((now - s_last[i]) <= Wdg_Deadline(i))
+        {
+            mask |= (1UL << i);
+        }
+    }
+
+    return mask;
 }
 
 /**

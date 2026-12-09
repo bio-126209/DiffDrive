@@ -22,6 +22,7 @@
 #include "APP.h"
 
 #include <stdio.h>
+#include <stdarg.h>
 #include "app_Log.h"
 
 #include "app_Bsp.h"
@@ -239,6 +240,7 @@ void App_Init(void)
         App_Log_Printf("[NET] app: USART3 init failed, esp01s disabled\r\n");
     }
 #endif
+
 
 #if (APP_TELEMETRY_ENABLE != 0)
     /* v2 遥测（T022/V1）：生成 boot_id、从订阅主题解析 device_id、初始化 DHT11 引脚。
@@ -519,6 +521,9 @@ BaseType_t App_CreateTasks(void)
         App_Tasks_Fault(APP_FAULT_TASK_CREATE, __FILE__, __LINE__);
         return ret;
     }
+
+    /* 任务全建完后报一次剩余堆：小于 1 KiB 就得警惕，再建任务会失败 */
+    App_Log_Printf("app: 剩余堆 %u B\r\n", (unsigned)xPortGetFreeHeapSize());
 
     /* 喂狗任务：只做心跳汇总与 IWDG 重装，不碰外设、不阻塞。
      * 建不起来等于没有看门狗，按同一类故障处理、不启动调度器。 */

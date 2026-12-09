@@ -49,9 +49,9 @@
 #endif
 
 #include "app_Lvgl.h"           /* 本模块接口、任务参数与观察量 */
+#include "Dwt.h"
 #include "lcd.h"                /* 屏幕驱动：lcd_init/lcddev/lcd_display_dir/LCD_BL */
 #include "lv_port_disp.h"       /* 显示端口：lv_port_disp_init（Middlewares/LVGL/LVGL/porting） */
-#include "Dwt.h"                /* Dwt_Init/Dwt_IsReady */
 #include "app_MotorCtrl.h"      /* 电机快照：LCD 只读，不参与闭环 */
 #include "app_Bsp.h"            /* APP_TIMING_TEST_ENABLE：隔离阶段开关（唯一定义在 app_Bsp.h） */
 #include "app_Led.h"            /* g_app_led_red_count：阶段 2 只读，用来在屏上显示翻转计数 */
@@ -64,6 +64,7 @@
 #include "DHT11.h"              /* 诊断用：只读统计与一次总线电平，不发起采集 */
 
 #include <stdio.h>
+#include <string.h>               /* strcmp/strncpy：面板逐行比对，避免整块重绘 */
 #include "app_Log.h"              /* printf：只在初始化与失败时打印 */
 
 /* ============================ 编译期约束 ============================ */
@@ -84,8 +85,8 @@
 /** 状态刷新的软件定时器周期（ms）。 */
 #define LVGL_UI_TIMER_MS    500U
 
-/** 总览面板刷新周期（ms）：200 ms 足够看转速与状态变化，又不把 CPU 吃掉。 */
-#define LVGL_PANEL_TIMER_MS 200U
+/** 总览面板刷新周期（ms）：文本按秒级变化就够看；改小只会把 CPU 耗在重绘上。 */
+#define LVGL_PANEL_TIMER_MS 1000U
 
 /* ============================ 静态状态 ============================ */
 
@@ -113,7 +114,6 @@ uint16_t     g_app_lvgl_lcd_id        = 0U;     /**< 识别到的面板控制器
 uint16_t     g_app_lvgl_width         = 0U;     /**< 屏幕宽度（像素） */
 uint16_t     g_app_lvgl_height        = 0U;     /**< 屏幕高度（像素） */
 uint8_t      g_app_lvgl_ok            = 0U;     /**< 1 = LVGL 初始化成功且任务已跑起来 */
-volatile uint32_t g_app_lvgl_handler_count = 0U; /**< lv_timer_handler 累计调用次数 */
 volatile uint32_t g_app_lvgl_flush_count   = 0U; /**< 刷屏回调累计次数（按缓冲块计） */
 volatile uint32_t g_app_lvgl_fps           = 0U;   /**< 累计平均帧率（flush 次数 / 每帧 8 个缓冲块折算）：自初始化以来的平均，非 1 s 窗口 */
 volatile uint32_t g_app_lvgl_flush_per_s   = 0U;   /**< 每秒 flush 次数（缓冲块数，非帧数） */
@@ -122,7 +122,16 @@ volatile uint32_t g_app_lvgl_flush_per_s   = 0U;   /**< 每秒 flush 次数（�
 static uint32_t   s_perf_last_tick  = 0U;    /**< 上次采样时的系统滴答 */
 static uint32_t   s_perf_last_flush = 0U;    /**< 上次采样时的 flush 计数 */
 static uint32_t   s_perf_ms_total   = 0U;    /**< 帧率统计窗口内的毫秒累加 */
-static lv_obj_t  *s_ui_panel        = NULL;  /**< 电机 PI 面板上的状态标签 */
+static lv_obj_t  *s_ui_panel        = NULL;  /**< 兼容旧引用：指向第 0 行标签 */
+
+/** 面板拆成的行数：0=B/C 电机，1=Wi-Fi/IP，2=GNSS，3=DHT/IMU，4=DHT 诊断。 */
+#define LVGL_UI_LINES            5U
+
+/** 单行像素高度（Montserrat 14 行距 18 px）。 */
+#define LVGL_UI_LINE_H           18
+
+static lv_obj_t  *s_ui_line[LVGL_UI_LINES];              /**< 每行一个 label */
+static char       s_ui_line_txt[LVGL_UI_LINES][160];     /**< 各行上次显示的文本 */
 
 /* ============================ 私有函数声明 ============================ */
 
@@ -242,6 +251,28 @@ static int32_t Lvgl_DegToUdeg(double deg)
 }
 
 /**
+  * @brief  更新面板的一行：文本与上次相同就直接返回，不触发任何重绘
+  *
+  * @param[in] idx 行号（0..LVGL_UI_LINES-1）
+  * @param[in] txt 新文本
+  *
+  */
+static void Lvgl_SetLine(uint8_t idx, const char *txt)
+{
+    if ((idx >= LVGL_UI_LINES) || (s_ui_line[idx] == NULL) || (txt == NULL))
+    {
+        return;
+    }
+    if (strcmp(s_ui_line_txt[idx], txt) == 0)
+    {
+        return;
+    }
+    (void)strncpy(s_ui_line_txt[idx], txt, sizeof(s_ui_line_txt[0]) - 1U);
+    s_ui_line_txt[idx][sizeof(s_ui_line_txt[0]) - 1U] = '\0';
+    lv_label_set_text(s_ui_line[idx], s_ui_line_txt[idx]);
+}
+
+/**
   * @brief  总览面板定时器：只读各模块任务的快照，不碰硬件、不做控制。
   *
   *   显示：B/C 两路目标与实际转速、占空比、故障；Wi-Fi/MQTT 状态与 IP；
@@ -260,7 +291,11 @@ static void Lvgl_PanelTimerCb(lv_timer_t *timer)
     int16_t             t_x10 = 0;
     uint16_t            h_x10 = 0;
     uint8_t             dht_ok = 0U;
-    char                line[600];
+    char                t_mot[64];
+    char                t_net[64];
+    char                t_gps[128];
+    char                t_env[64];
+    char                t_diag[96];
     char                b_tgt[12];
     char                b_act[12];
     char                c_tgt[12];
@@ -280,7 +315,7 @@ static void Lvgl_PanelTimerCb(lv_timer_t *timer)
 
     (void)timer;
 
-    if (s_ui_panel == NULL)
+    if (s_ui_line[0] == NULL)
     {
         return;
     }
@@ -377,34 +412,31 @@ static void Lvgl_PanelTimerCb(lv_timer_t *timer)
         (void)snprintf(imu_txt, sizeof(imu_txt), "IMU --");
     }
 
-    (void)snprintf(line, sizeof(line),
-                   "B %s/%s rpm P%d\n"
-                   "C %s/%s rpm P%d\n"
-                   "%s\n"
-                   "IP %lu.%lu.%lu.%lu\n"
-                   "DHT %sC %s%%\n"
-                   "%s\n"
-                   "sat %u  hdop %s\n"
-                   "%s,%s\n"
-                   "alt %sm  %sm/s\n"
-                   "%s\n"
-                   "DHT ok%lu er%lu st%u\n"
-                   "DHT E%u/%u K%uus W%lums A%luus T%u P%u",
+    /* 逐行组串：内容没变的行不 set，屏幕上就只重绘真正变了的那几行 */
+    (void)snprintf(t_mot, sizeof(t_mot), "B %s/%s rpm P%d\nC %s/%s rpm P%d",
                    b_tgt, b_act, (int)mot.b_duty,
-                   c_tgt, c_act, (int)mot.c_duty,
+                   c_tgt, c_act, (int)mot.c_duty);
+
+    (void)snprintf(t_net, sizeof(t_net), "%s\nIP %lu.%lu.%lu.%lu",
                    net_txt,
                    (unsigned long)((net.ip >> 0) & 0xFFU),
                    (unsigned long)((net.ip >> 8) & 0xFFU),
                    (unsigned long)((net.ip >> 16) & 0xFFU),
-                   (unsigned long)((net.ip >> 24) & 0xFFU),
-                   dht_t, dht_h,
+                   (unsigned long)((net.ip >> 24) & 0xFFU));
+
+    (void)snprintf(t_gps, sizeof(t_gps), "%s  sat %u  hdop %s\n%s,%s\nalt %sm  %sm/s",
                    (gps.gnss.fix_valid != 0U) ? "GPS FIX" : "GPS NOFIX",
                    (unsigned)gps.gnss.satellites,
                    (gps.gnss.hdop_valid != 0U) ? "ok" : "--",
-                   (gps.gnss.fix_valid != 0U) ? lat : "--", (gps.gnss.fix_valid != 0U) ? lon : "--",
+                   (gps.gnss.fix_valid != 0U) ? lat : "--",
+                   (gps.gnss.fix_valid != 0U) ? lon : "--",
                    (gps.gnss.altitude_valid != 0U) ? alt : "--",
-                   (gps.gnss.speed_valid != 0U) ? spd : "--",
-                   imu_txt,
+                   (gps.gnss.speed_valid != 0U) ? spd : "--");
+
+    (void)snprintf(t_env, sizeof(t_env), "DHT %sC %s%%\n%s", dht_t, dht_h, imu_txt);
+
+    (void)snprintf(t_diag, sizeof(t_diag),
+                   "DHT ok%lu er%lu st%u E%u/%u K%uus W%lums A%luus T%u P%u",
                    (unsigned long)ds.ok_count,
                    (unsigned long)ds.error_count,
                    (unsigned int)ds.last_status,
@@ -416,7 +448,11 @@ static void Lvgl_PanelTimerCb(lv_timer_t *timer)
                    (unsigned int)dht_task_on,
                    (unsigned int)ds.tim_per_us);
 
-    lv_label_set_text(s_ui_panel, line);
+    Lvgl_SetLine(0U, t_mot);
+    Lvgl_SetLine(1U, t_net);
+    Lvgl_SetLine(2U, t_gps);
+    Lvgl_SetLine(3U, t_env);
+    Lvgl_SetLine(4U, t_diag);
 }
 
 /**
@@ -435,21 +471,22 @@ static void Lvgl_UiCreate(void)
     lv_obj_set_style_text_color(scr, lv_color_hex(0xE6F1FFU), LV_PART_MAIN);
     lv_obj_set_style_text_font(scr, LVGL_UI_FONT, LV_PART_MAIN);
 
-    /* 总览面板：业务界面唯一控件，内容由 Lvgl_PanelTimerCb 刷新 */
-    s_ui_panel = lv_label_create(scr);
-    lv_label_set_text(s_ui_panel,
-                      "B tgt 0.0 act 0.0 P0\n"
-                      "C tgt 0.0 act 0.0 P0\n"
-                      "WIFI ...\n"
-                      "IP --\n"
-                      "DHT --\n"
-                      "GPS NOFIX sat --\n"
-                      "lat --\n"
-                      "lon --\n"
-                      "alt -- spd --\n"
-                      "IMU --");
-    lv_obj_set_style_text_color(s_ui_panel, lv_color_hex(0x2FD4A0U), LV_PART_MAIN);
-    lv_obj_align(s_ui_panel, LV_ALIGN_TOP_LEFT, 10, 16);
+    /* 总览面板拆成 5 行独立 label：刷新时只重绘变化的那几行 */
+    {
+        static const uint8_t k_lines_of[5] = { 2U, 2U, 3U, 2U, 1U };
+        uint16_t             y = 10U;
+        uint8_t              i;
+
+        for (i = 0U; i < LVGL_UI_LINES; i++)
+        {
+            s_ui_line[i] = lv_label_create(scr);
+            lv_obj_set_style_text_color(s_ui_line[i], lv_color_hex(0x2FD4A0U), LV_PART_MAIN);
+            lv_obj_align(s_ui_line[i], LV_ALIGN_TOP_LEFT, 8, (lv_coord_t)y);
+            s_ui_line_txt[i][0] = '\0';
+            y = (uint16_t)(y + ((uint16_t)k_lines_of[i] * LVGL_UI_LINE_H) + 4U);
+        }
+        s_ui_panel = s_ui_line[0];       /* 兼容旧引用 */
+    }
 
 #if (APP_TIMING_TEST_ENABLE >= 2)
     /* 阶段 2：进度条 + 统计信息。屏高 320：电机面板占上部，统计贴左下，进度条贴底。 */
@@ -476,7 +513,8 @@ static void Lvgl_UiCreate(void)
     lv_timer_create(Lvgl_UiTimerCb, LVGL_UI_TIMER_MS, NULL);
     lv_timer_create(Lvgl_PanelTimerCb, LVGL_PANEL_TIMER_MS, NULL);
 
-    /* 先刷一帧，避免启动瞬间留白 */
+    /* 先填一次内容再刷首帧，避免启动瞬间留白 */
+    Lvgl_PanelTimerCb(NULL);
     lv_refr_now(NULL);
 }
 
@@ -624,11 +662,11 @@ static void App_LvglTask(void *pv_parameters)
     for (;;)
     {
         App_Wdg_CheckIn(APP_WDG_ID_LVGL);
+
         /* 未就绪时只空转：不碰 LVGL，也不刷屏 */
         if (g_app_lvgl_ok != 0U)
         {
             (void)lv_timer_handler();
-            g_app_lvgl_handler_count++;
 
             /* 兜底刷新：面板原本只靠 lv_timer，lv_tick 时基异常时可能长期不到期，
                界面就会停在 Lvgl_UiCreate 画的首帧上。这里按 lv_tick_elaps 直接补刷一次。 */

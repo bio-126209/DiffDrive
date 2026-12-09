@@ -37,7 +37,11 @@ extern "C" {
 #define APP_LOG_ENABLE              1       /* 0：整层退化为同步直发，接口签名不变 */
 #endif
 
-#define APP_LOG_TASK_PRIORITY       3U      /* 高于 GUI(2)：否则串口行排不空、队列持续丢条 */
+#define APP_LOG_TASK_PRIORITY       2U      /* 与 GNSS(2) 同级、低于 GUI(3)：
+                                             * 串口行仍能排空，但不再压住优先级 1 的
+                                             * 红绿灯/遥测/LCD 自检。曾用 3，结果是
+                                             * 网络每轮写诊断把低优先级任务饿死，
+                                             * 喂狗凑不齐心跳而 2 s 复位。 */
 #define APP_LOG_TASK_STACK_WORDS    320U    /* 1.25 KB：256 B 行缓冲 + 64 B 丢弃提示 + vsnprintf 开销 */
 #define APP_LOG_TASK_NAME           "LOG"
 #define APP_LOG_QUEUE_LEN           12U     /* 环形槽数：12 × 256 B = 3 KB 静态 RAM */

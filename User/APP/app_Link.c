@@ -47,6 +47,7 @@
 
 #include "Usart2.h"
 #include "Dwt.h"
+#include "app_Log.h"
 #include "app_MotorCtrl.h"
 
 #include <stddef.h>
@@ -117,6 +118,10 @@ static uint32_t s_rng_state;    /**< xorshift 状态，非密码学用途 */
 static uint32_t s_fb_seq;       /**< 反馈帧序号，每发一帧自增 */
 static uint32_t s_fb_pending;   /**< 1 = 有反馈待发（状态变化置位） */
 static uint32_t s_fb_ms;        /**< 上次发反馈的时刻（ms） */
+
+/* 首帧日志：只打一次，用来区分"收不到字节"和"字节被解析层丢掉" */
+static uint8_t  s_first_frame_logged;     /**< 1 = 已打过首帧日志 */
+static uint8_t  s_first_crc_logged;       /**< 1 = 已打过首条 CRC 不符日志 */
 
 /* BAD_SESSION 回复限速 */
 static uint32_t s_badsession_cyc;         /**< 上次回 BAD_SESSION 的 DWT 周期，限速用 */
@@ -1131,10 +1136,14 @@ static void Link_CmdClearFault(uint32_t seq, uint64_t session, uint16_t len)
         return;
     }
 
-    /* 只有"软件急停/本地停止"是可清除的故障源；
-     * 其它活动故障（反馈无效、堵转、驱动）必须等硬件恢复。
-     * 并且必须已确认零速（编码器计数连续无变化）。 */
-    if (((s_core.fault_bits & ~(LINK_FAULT_SOFT_ESTOP)) != 0U) ||
+    /* 可清除的是"监督类"故障：软件急停/本地停止（本层自己置的），
+     * 以及命令失联（链路断了就会发生，属瞬时监督结果，不是硬件故障）。
+     * 其它活动故障（反馈无效、堵转、驱动拒绝、周期超限）必须等硬件恢复，
+     * 否则清故障会掩盖真实问题。
+     * 并且必须已确认零速（编码器计数连续无变化）。
+     * 注：命令失联必须放进来，否则「急停时恰好也超时」会让 0x81 这类组合
+     *     故障既清不掉（本函数拒）又 ARM 不了（FAULT 不允许 ARM），永久锁死。 */
+    if (((s_core.fault_bits & ~(LINK_FAULT_SOFT_ESTOP | LINK_FAULT_CMD_TIMEOUT)) != 0U) ||
         (s_zero_speed == 0U))
     {
         Link_SendAck(LINK_TYPE_CLEAR_FAULT, LINK_RES_NOT_READY, seq);
@@ -1174,6 +1183,15 @@ static void Link_CmdClearFault(uint32_t seq, uint64_t session, uint16_t len)
 static void Link_Dispatch(uint8_t type, uint32_t seq, uint64_t session,
                           const uint8_t *value, uint16_t len, uint32_t arrive_cyc)
 {
+    /* 首帧：只打一次日志。收到它说明 USART2 的字节确实进了解析层，
+     * 之后若还收不到反馈，问题就在发送侧（DMA/接线），不在接收。 */
+    if (s_first_frame_logged == 0U)
+    {
+        s_first_frame_logged = 1U;
+        App_Log_Printf("link: 首帧 TYPE=0x%02X SEQ=%u LEN=%u\r\n",
+                       (unsigned)type, (unsigned)seq, (unsigned)len);
+    }
+
     switch (type)
     {
         case LINK_TYPE_ARM:
@@ -1317,6 +1335,15 @@ static void Link_ParseStep(void)
         if (crc_calc != crc_wire)
         {
             g_app_link_stats.rx_drop_crc++;
+
+            /* 首条 CRC 不符：多半是波特率/线序不对，打一次日志便于定位 */
+            if (s_first_crc_logged == 0U)
+            {
+                s_first_crc_logged = 1U;
+                App_Log_Printf("link: 首帧 CRC 不符 LEN=%u calc=0x%04X wire=0x%04X\r\n",
+                               (unsigned)len, (unsigned)crc_calc, (unsigned)crc_wire);
+            }
+
             Link_DropBytes(1U);
             g_app_link_stats.rx_resync++;
             continue;
@@ -1627,6 +1654,26 @@ void Link_Task(void *arg)
  * ========================================================================== */
 
 /**
+  * @brief  启动自检日志：把"链路到底有没有起来"写进 USART1 日志。
+  *
+  * @note   USART2 只跑二进制协议，不混 ASCII；诊断信息一律走 USART1。
+  *         本函数在调度器启动前调用也安全：App_Log 在单线程下直接阻塞发送。
+  *         字段含义：ready=USART2 外设是否已配置、crc=CRC 自测、task=链路任务、
+  *         cal=标定确认（LINK_CAL_VALID）、state/fault 为启动时刻的链路状态。
+  */
+static void Link_LogStartup(void)
+{
+    App_Log_Printf("link: USART2 %u 8N1 ready=%u, crc=%s, task=%s, cal=%s, state=%u, fault=0x%08X\r\n",
+                   (unsigned)LINK_UART_BAUD,
+                   (unsigned)Usart2_IsReady(),
+                   (s_selftest != 0U) ? "ok" : "FAIL",
+                   (s_task != NULL) ? "ok" : "FAIL",
+                   (LINK_CAL_VALID != 0) ? "ok" : "uncal",
+                   (unsigned)s_core.state,
+                   (unsigned)s_core.fault_bits);
+}
+
+/**
   * @brief  初始化链路：CRC 自测、USART2、状态机、任务。
   */
 void Link_Init(void)
@@ -1686,10 +1733,14 @@ void Link_Init(void)
     {
         s_core.fault_bits |= LINK_FAULT_NOT_READY;
         s_task = NULL;
+        Link_LogStartup();
         return;
     }
 
     s_ready = 1U;
+
+    /* 7) 自检日志：烧完看 USART1 一眼就知道链路有没有起来 */
+    Link_LogStartup();
 }
 
 /**

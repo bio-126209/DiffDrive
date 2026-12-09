@@ -72,6 +72,12 @@ void NMI_Handler(void)
  */
 void HardFault_Handler(void)
 {
+  /* 临时跟踪：直发 USART1，区分 HardFault 与看门狗复位。定位后删除。 */
+  extern void Usart1_SendString(const char *str);
+  extern void Usart1_Flush(void);
+  Usart1_SendString("!! HF\r\n");
+  Usart1_Flush();
+
   /* Go to infinite loop when Hard Fault exception occurs */
   while (1)
   {

@@ -9,6 +9,58 @@
 
 ## 2026-12-08
 
+### 22:00–次日 00:40 · 链路端到端打通与整机节拍修复
+
+这一轮从「上电就复位」一路查到「上位机看到 20 Hz 反馈、轮子跟着转」，共修 5 个真 bug、2 处资源不足、3 处调度缺陷，最后把调试探针全部清掉。
+
+**复位循环：三个叠加原因**
+
+- 堆不足：12 个任务的栈字合计 5312 字（21248 B）+ TCB 约 1 KB，已超 `configTOTAL_HEAP_SIZE = 20 KiB`，`xTaskCreate` 从某个任务起就失败。`User/FreeRTOSConfig.h` 改 **26 KiB**（RAM 128 KB，RW 约 117 KB，余 ~9 KB）；`APP.c` 在建完任务后打印 `app: 剩余堆 %u B`，实测 3008 B。
+- 日志任务压死低优先级任务：`APP_LOG_TASK_PRIORITY` 3→**2**。网络模块每轮写一行 AT 诊断（115200 下约 60 B≈5 ms），日志队列长期非空，优先级 1~2 的红绿灯、遥测、GNSS 全部拿不到 CPU。
+- GUI 长圈：面板原为单个 `lv_label` 装 10 行文本、每 200 ms 整段重写。工程是 `-O0` 且 `LV_DRAW_COMPLEX 1`，实测单次 `lv_timer_handler` 耗时 **450~590 ms**（其中 flush 约 140 ms、其余是软件渲染），GUI 任务因此常驻就绪，把 2 级及以下任务永久压住。改法：面板拆成 5 个独立 label、刷新周期 200 ms→**1 s**、文本未变则不 `lv_label_set_text`，每拍重绘面积降一个数量级。改了 `app_Lvgl.c/.h`。
+
+**看门狗：从「200 ms 全员到齐」改为按任务截止时间**
+
+- 原判据要求 7 个任务在 200 ms 内全部报到，但红灯周期本就是 500 ms、GUI 与电机周期差两个数量级，这个判据在大负载下测的是调度运气。`app_Wdg.c` 改 `s_last[]` 时间戳 + `Wdg_Deadline()`：电机 100 ms、GUI 200 ms、IMU 200 ms、网络 600 ms、GNSS 600 ms、其它 1000 ms，逐任务比对自己的截止线才停止喂狗。
+- `app_Wdg.h` 期望位去掉 `LED_RED`/`LED_GREEN`（纯装饰，周期大于窗口）。
+- 语义变化需记住：GNSS 与网络真卡住不再复位整机（非安全路径）；电机 100 ms、GUI 200 ms 超期仍在 2 s 内复位。
+
+**USART2 发送侧两个真 bug**
+
+- `Usart2_TxKick()` 的优先级扫描写成了 `for (want_hi = 1U; (want_hi > 0U) && (pick == 0xFFU); want_hi--)`——`want_hi--` 变 0 后循环条件已为假，**第二遍「找低优先级」永不执行**。结果是 ACK 能出队、20 Hz FEEDBACK 永远选不中，4 个发送槽被 `QUEUED` 占满，此后所有投递都走「槽满」分支。现场表现极具误导性：`g_usart2_stats.tx_frames` 恒 0、丢帧计数每秒 +50，看上去像串口没通。改为 `for (pass = 0U; pass < 2U && pick == 0xFFU; pass++)` 两遍显式扫描。
+- DMA1_Stream6 的 HIFCR 位定义错了 4 位：原写 `1UL<<12/14/15/16/17`，实际应是 **`1UL<<16/18/19/20/21`**（LIFCR 管 stream0~3、HIFCR 管 stream4~7，s4 从 bit0 起、每流 6 位，故 s6 从 bit16 起）。后果是 TC 置位后清不掉，`DMA1_Stream6_IRQHandler` 反复进入形成中断风暴，喂狗任务饿死 → 2 s 周期复位。对照 `Usart6.c` 用 DMA2_Stream1 走 LIFCR `1<<6/8/9/10/11` 写法正确，从那里反推出来的正确值。
+- 顺带把 DMA 停流等待从无界自旋改成有界（`USART2_DMA_WAIT_LOOPS = 100000`），超时记 `g_usart2_stats.tx_dma_stuck` 并退回槽位。`Usart2.h` 增加该计数字段。
+
+**协议层一个死锁**
+
+- `Link_CmdClearFault` 原只允许清除 `SOFT_ESTOP` 一位，而「命令失联」(`bit0`) 与「软件急停」(`bit7`) 经常同时置位（`0x81`）。这种组合故障清不掉，ARM 又被 `FAULT` 状态挡住，只能断电。改为允许 `SOFT_ESTOP | CMD_TIMEOUT` 一起清——命令失联是监督类瞬时结果，下一次合法 ARM 本就会清它；反馈无效、堵转、驱动、超限、未就绪、积压这些仍阻止清除。
+
+**GNSS 栈余量（非根因，留余量）**
+
+- `APP_GNSS_TASK_STACK_WORDS` 384→640 字。实测高水位 2.0/2.5 KB，栈不是「任务 1 s 后不再报到」的原因（真因是上面的 GUI 长圈），放大留余量。
+
+**调试手段与清理**
+
+- 加入链路自检日志（见下一条）后，其余探针全部是临时手段：USART1 直发的 `A:`/`l:`/`u2:`/`m:`/`t:`/`w:`/`g:` 阶梯打印、LVGL 三段计时与 flush 计时、DMA 寄存器快照（`HISR`/`NDTR`/`CR`）、GNSS 圈数计数。定位结束后**全部删除**，`Usart2.c/.h`、`app_Link.c`、`app_Wdg.c`、`app_Gnss.c/.h`、`app_Lvgl.c/.h`、`lv_port_disp.c`、`APP.c`、`main.c` 恢复到只留功能代码；`HardFault_Handler` 里那句 `Usart1_SendString("!! HF\r\n")` 保留（真实故障诊断价值）。
+- 清理期间 `edit` 工具把 5 个 CRLF 文件写成了 LF（`FreeRTOSConfig.h`、`stm32f4xx_it.c`、`APP.c`、`main.c`、`app_Lvgl.c`），造成 783/634 行假 diff，已按各文件在 HEAD 中的行尾归属逐个改回。
+
+**上位机（`上位机/`）**
+
+- 串口列表改按 COM 编号数字排序（原来 COM11 排在 COM3 前）、「刷新」按钮重新枚举端口、修掉「打开失败后要点两次」的按钮状态问题。
+- `dist/BM_Serial_Assistant.exe` 按最新源码重打包（36426776 B）。
+
+**验证**
+
+- 固件：`未编译`（D-029，只交付源码）。上位机：协议自测 12/12、客户端自测 13/13 通过。
+- 上板结果（用户实测）：不再复位、屏幕不闪；`t: n=… tx=…/dq=0` 发送计数正常；上位机打开串口即收到 20 Hz FEEDBACK、`反馈年龄` 稳定在几十毫秒；按「持续发送 SET_VEL → ARM」顺序操作后**轮子按指令转动**；QUERY / ARM / BAD_SESSION / SOFT_ESTOP 链路行为符合协议。
+- 待上板复测：`Link_CmdClearFault` 的组合故障清除（本轮修复，需重新编译烧录后生效）。
+
+### 21:15–21:20 · USART2 链路自检日志
+
+- `app_Link.c` 启动时向 USART1 打一行：`link: USART2 115200 8N1 ready=1, crc=ok, task=ok, cal=ok, state=0, fault=0x00000000`。四个字段分别是「USART2 外设已配置 / CRC 自测通过 / 链路任务已创建 / 标定已确认」，任何一个不是 ok 都能一眼看出链路卡在哪一步。
+- 另加两条一次性日志：收到第一帧合法帧打 `link: 首帧 TYPE=0x.. SEQ=.. LEN=..`；第一条 CRC 不符打 `link: 首帧 CRC 不符 LEN=.. calc=0x.. wire=0x..`。用来区分「MCU 一个字节都没收到」「字节到了但被解析层丢掉」「波特率或线序不对」这三种完全不同的故障。
+- 只加日志，协议格式、状态机、控制逻辑均未改；USART2 仍只跑二进制、不混 ASCII 日志。`未编译`（D-029）。
+
 ### 19:00–19:16 · 自有代码注释按 Doxygen 规范统一
 
 - 范围：`User/`、`Boot/User/`、`Drivers/BSP/`、`Drivers/SYSTEM/` 共 114 文件 / 690 函数；库函数与移植文件（CMSIS、Middlewares、StartUp、ILI93xx、`stm32f4xx_conf.h`）不动。

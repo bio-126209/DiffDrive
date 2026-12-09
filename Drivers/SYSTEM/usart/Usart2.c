@@ -65,23 +65,30 @@
 #define USART2_ICR_TCCF         (1UL << 6)   /* 传输完成清标志 */
 
 /* DMA1_Stream6 的标志位在 HIFCR（不是 LIFCR！RM0090 §10.5.2）：
- *   LIFCR 只管 stream0~3，HIFCR 管 stream4~7；寄存器内每个 stream 占 6 位，
- *   stream6 是 HIFCR 里的第 3 组（局部序号 2），即从 bit12 起：
- *   bit12 FEIF6、bit14 DMEIF6、bit15 TEIF6、bit16 HTIF6、bit17 TCIF6。
+ *   LIFCR 管 stream0~3，HIFCR 管 stream4~7；两个寄存器里每个 stream 占 6 位，
+ *   组内偏移与 HISR 完全一致：
+ *     stream4 -> bit0  起    stream5 -> bit6  起
+ *     stream6 -> bit16 起    stream7 -> bit22 起
+ *   即 stream6 的 TCIF6 在 bit21，不是 bit17。写错位会让 TC 标志永远清不掉，
+ *   DMA 中断反复重入形成中断风暴，任务全饿死，约 2 s 后被 IWDG 复位。
  *   HIFCR 写 1 清除对应标志。
  * 注意不能用 1UL << 36：ARMCC 在 ARM 模式下 unsigned long 是 32 位，
  * 移位超过 31 位是未定义行为（实测会得到 0，标志永远清不掉、中断反复进）。 */
-#define USART2_DMA_FEIF6        (1UL << 12)
-#define USART2_DMA_DMEIF6       (1UL << 14)
-#define USART2_DMA_TEIF6        (1UL << 15)
-#define USART2_DMA_HTIF6        (1UL << 16)
-#define USART2_DMA_TCIF6        (1UL << 17)
+#define USART2_DMA_FEIF6        (1UL << 16)
+#define USART2_DMA_DMEIF6       (1UL << 18)
+#define USART2_DMA_TEIF6        (1UL << 19)
+#define USART2_DMA_HTIF6        (1UL << 20)
+#define USART2_DMA_TCIF6        (1UL << 21)
 #define USART2_DMA_FLAGS_ALL    (USART2_DMA_FEIF6 | USART2_DMA_DMEIF6 | USART2_DMA_TEIF6 | \
                                  USART2_DMA_HTIF6 | USART2_DMA_TCIF6)
 
 /* 记录 = 1 字节数据 + 4 字节 CYCCNT（小端）。用 CircleBuffer 存记录，
  * 写之前先确认空余 >= 5 字节，保证记录不会被拆到环的两端之外。 */
 #define USART2_REC_BYTES        5U
+
+/* 关流等待的上限（纯空转次数，不是时间）。168 MHz 下 10 万次 ≈ 几毫秒，
+ * 正常关流只需要几十个周期，这个上限只在硬件异常时才会用到。 */
+#define USART2_DMA_WAIT_LOOPS   100000U
 
 /* TX 槽状态 */
 #define USART2_SLOT_FREE        0U
@@ -105,6 +112,7 @@ static uint8_t        s_tx_state[USART2_TX_SLOT_NUM];   /* USART2_SLOT_* */
 static uint8_t        s_tx_hi[USART2_TX_SLOT_NUM];      /* 1 = 高优先级（ACK） */
 
 static uint8_t        s_tx_inflight = 0xFFU;            /* 0xFF = 无 */
+
 static uint8_t        s_tx_busy     = 0U;               /* 1 = DMA 正在发 */
 
 /* 统计快照（非 static，Watch 可直接展开） */
@@ -164,6 +172,28 @@ static void Usart2_TxSlotsReset(void)
 }
 
 /**
+  * @brief  关掉 TX 流并等它真的停下来（有界等待）。
+  * @param[in] loops  最多空转多少次
+  * @retval 1 = 已停止；0 = 超时仍在使能状态
+  * @note   必须在改 M0AR/NDTR 之前调用，否则硬件忽略新长度。
+  *         等待必须有界：本函数的调用点可能在 PRIMASK 临界区里，也可能在
+  *         DMA ISR 里，无界自旋会把调度器和看门狗一起冻死——表现就是
+  *         日志停在半行、约 2 s 后被 IWDG 复位、然后反复重启。
+  */
+static uint8_t Usart2_DmaWaitStop(uint32_t loops)
+{
+    while (DMA_GetCmdStatus(USART2_DMA_STREAM) != DISABLE)
+    {
+        if (loops == 0U)
+        {
+            return 0U;
+        }
+        loops--;
+    }
+    return 1U;
+}
+
+/**
   * @brief  从队列里挑一帧启动 DMA（高优先级先出队）。
   * @note   调用方必须保证互斥：任务侧持 PRIMASK 临界区，或本身就在 DMA ISR 里。
   *         DMA 正在发时不抢；一个在飞的帧不会被新帧打断（协议要求帧完整）。
@@ -173,6 +203,7 @@ static void Usart2_TxKick(void)
 {
     uint8_t idx;
     uint8_t pick;
+    uint8_t pass;
     uint8_t want_hi;
 
     if ((s_ready == 0U) || (s_tx_busy != 0U))
@@ -182,8 +213,14 @@ static void Usart2_TxKick(void)
 
     pick = 0xFFU;
 
-    for (want_hi = 1U; (want_hi > 0U) && (pick == 0xFFU); want_hi--)
+    /* 两遍扫描：pass0 只找高优先级（ACK），pass1 才找低优先级（FEEDBACK）。
+     * 注意不能写成 "for (want_hi = 1; want_hi > 0; want_hi--)"——那样 want_hi
+     * 减到 0 时条件已为假，低优先级一帧都发不出去，槽会被 QUEUED 占满，
+     * 表现为 tx=0、tx_drop 每拍增长、上位机永远收不到反馈。 */
+    for (pass = 0U; (pass < 2U) && (pick == 0xFFU); pass++)
     {
+        want_hi = (pass == 0U) ? 1U : 0U;
+
         for (idx = 0U; idx < USART2_TX_SLOT_NUM; idx++)
         {
             if ((s_tx_state[idx] == USART2_SLOT_QUEUED) &&
@@ -208,9 +245,16 @@ static void Usart2_TxKick(void)
 
     /* 重新装填：先停流、等它真的停下，再改地址/长度，否则被硬件忽略 */
     DMA_Cmd(USART2_DMA_STREAM, DISABLE);
-    while (DMA_GetCmdStatus(USART2_DMA_STREAM) != DISABLE)
+
+    if (Usart2_DmaWaitStop(USART2_DMA_WAIT_LOOPS) == 0U)
     {
-        /* 等 DMA 真正停下 */
+        /* 停不下来（硬件异常）：把槽退回 QUEUED，下一拍再试。绝不死等。 */
+        g_usart2_stats.tx_dma_stuck++;
+        s_tx_state[pick] = USART2_SLOT_QUEUED;
+        s_tx_inflight    = 0xFFU;
+        s_tx_busy        = 0U;
+        g_usart2_stats.tx_busy = 0U;
+        return;
     }
 
     DMA1->HIFCR = USART2_DMA_FLAGS_ALL;
@@ -597,12 +641,15 @@ void Usart2_TxDmaIrqHandler(void)
 {
     uint32_t flags;
 
-    flags = DMA1->HISR;
+    /* 一次读全、一次清全。
+     * 以前 TC 分支只清 TCIF6，若同时挂着 TE/DME/FE 标志，清完立刻又进中断（电平型），
+     * 错误分支会把刚被 TxKick() 重新使能的流马上关掉 —— 表现就是"每帧只发出 1 字节"。 */
+    flags = DMA1->HISR & USART2_DMA_FLAGS_ALL;
+
+    DMA1->HIFCR = USART2_DMA_FLAGS_ALL;
 
     if ((flags & USART2_DMA_TCIF6) != 0U)
     {
-        DMA1->HIFCR = USART2_DMA_TCIF6;
-
         if (s_tx_inflight < USART2_TX_SLOT_NUM)
         {
             s_tx_state[s_tx_inflight] = USART2_SLOT_FREE;
@@ -617,17 +664,16 @@ void Usart2_TxDmaIrqHandler(void)
         return;
     }
 
-    if ((flags & (USART2_DMA_TEIF6 | USART2_DMA_DMEIF6 | USART2_DMA_FEIF6)) != 0U)
+    /* FEIF 在直连（FIFO）关闭时没有实际意义，不能当成传输失败 */
+    if ((flags & (USART2_DMA_TEIF6 | USART2_DMA_DMEIF6)) != 0U)
     {
         g_usart2_stats.tx_dma_te++;
 
-        DMA1->HIFCR = (USART2_DMA_TEIF6 | USART2_DMA_DMEIF6 | USART2_DMA_FEIF6);
-
-        /* 出错即复位这一帧：停流、释放槽，让后续帧重新开始 */
+        /* 出错即复位这一帧：停流、释放槽，让后续帧重新开始（有界等待） */
         DMA_Cmd(USART2_DMA_STREAM, DISABLE);
-        while (DMA_GetCmdStatus(USART2_DMA_STREAM) != DISABLE)
+        if (Usart2_DmaWaitStop(USART2_DMA_WAIT_LOOPS) == 0U)
         {
-            /* 等 DMA 真正停下 */
+            g_usart2_stats.tx_dma_stuck++;
         }
 
         if (s_tx_inflight < USART2_TX_SLOT_NUM)

@@ -27,7 +27,9 @@
 /* 384 字 = 1536 B：任务体最坏栈是 Gnss_Split 的 fields[20]（160 B）+ 几层 double
  * 换算（Cortex-M4F 只有单精度 FPU，double 走软件库）；正常业务全开时
  * configTOTAL_HEAP_SIZE=20 KB 只剩约 0.5 KB 余量，故不再按 IMU 的 2 KB 取。 */
-#define APP_GNSS_TASK_STACK_WORDS   384U
+#define APP_GNSS_TASK_STACK_WORDS   640U    /* 原 384。曾按"任务 1 s 后不再报到"怀疑栈不够，
+                                             * 实测高水位只用 ~2.0 KB/2.5 KB，根因是 LVGL 长圈
+                                             * 占满 CPU；640 字保留作余量（heap 仍余 3 KB）。 */
 #define APP_GNSS_WAIT_MS            10U
 #define APP_GNSS_READ_CHUNK         64U     /* 不超过 UART5_READ_MAX(64) */
 #define APP_GNSS_PASS_BYTES_MAX     256U    /* 单轮上限：9600 8N1 下仍远高于实际吞吐 */

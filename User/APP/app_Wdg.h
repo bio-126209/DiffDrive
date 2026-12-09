@@ -14,7 +14,7 @@
   *   1) g_app_fault == APP_FAULT_NONE。故障停机后不再喂狗，让硬件在 2 s 内
   *      自行复位；这一点取代了 app_Tasks 里"关中断原地等待"的永久停机行为。
   *   2) 被监视的每个任务在最近一轮里都调用过 App_Wdg_CheckIn()。任一任务卡死，
-  *      seen 掩码缺位，本模块就不喂狗，2 s 后复位。
+  *      任一任务超过自己的截止时间，本模块就不喂狗，2 s 后复位。
   *
   * 时间基准：
   *   LSI ≈ 32 kHz（datasheet 范围 17~47 kHz），预分频 64 → 计数频率 500 Hz，
@@ -70,16 +70,22 @@ typedef enum
 #define APP_WDG_TIMEOUT_MS      2000U   /* 标称超时：500 Hz × 1000 重装值 */
 #define APP_WDG_RELOAD          1000U   /* IWDG 重装寄存器值（12 位上限 4095） */
 #define APP_WDG_FEED_MS         200U    /* 喂狗任务周期：2 s 窗口内可容忍 9 次失约 */
-#define APP_WDG_TASK_PRIORITY   1U      /* 与网络/遥测同级，不抢占控制与 GUI */
+/* 4：必须高于日志任务（3）。日志任务只要队列非空就一直就绪，网络/遥测每轮都打一行
+ * 诊断，队列几乎不会空，优先级 1 的喂狗任务会被永久压制——表现为调度器起来后
+ * 2 s 整被 IWDG 复位（日志里只看到 w: run，从未出现喂狗成功）。
+ * 与电机任务同为 4，时间片轮转；本任务 200 ms 才醒一次、只做位图比较，开销可忽略。 */
+#define APP_WDG_TASK_PRIORITY   4U
 #define APP_WDG_TASK_STACK_WORDS 128U   /* 只用约 60 字，留余量 */
 
 /* 被监视集合：按编译开关推导，未创建的任务不要求报到 ------------------------ */
 
 #define APP_WDG_BIT(id)         (1UL << (uint32_t)(id))
 
-#define APP_WDG_EXPECTED_MASK   (APP_WDG_BIT(APP_WDG_ID_LED_RED) | \
-                                 APP_WDG_BIT(APP_WDG_ID_LED_GREEN) | \
-                                 APP_WDG_BIT(APP_WDG_ID_MOTOR_CTRL) | \
+/* 不含 LED_RED / LED_GREEN：
+ * 1) 红灯任务周期 500 ms，本身就大于 200 ms 喂狗窗口，永远凑不齐；
+ * 2) 两颗灯只标示运行状态，属于装饰任务，卡住也不该拖垮整机复位。
+ * 保留的都是控制/通信路径上的周期任务，周期均 ≤ 20 ms。 */
+#define APP_WDG_EXPECTED_MASK   (APP_WDG_BIT(APP_WDG_ID_MOTOR_CTRL) | \
                                  APP_WDG_BIT(APP_WDG_ID_LVGL) | \
                                  APP_WDG_BIT(APP_WDG_ID_IMU) | \
                                  APP_WDG_BIT(APP_WDG_ID_NET) | \
@@ -118,7 +124,7 @@ void App_Wdg_CheckIn(App_Wdg_Id_t id);
 
 uint32_t App_Wdg_GetFeedCount(void);    /* 成功喂狗次数 */
 uint32_t App_Wdg_GetMissCount(void);    /* 因心跳不全而放弃喂狗的次数 */
-uint32_t App_Wdg_GetSeenMask(void);     /* 当前一轮已报到的位图，缺位即卡死任务 */
+uint32_t App_Wdg_GetSeenMask(void);     /* 当前未超期的任务位图，缺位即卡死任务 */
 uint32_t App_Wdg_GetExpectedMask(void); /* 期望报到的位图（编译期决定） */
 
 #ifdef __cplusplus

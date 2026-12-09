@@ -93,6 +93,7 @@ int main(void)
         }
     }
 
+
     /* 4) 启动调度器；正常情况下不返回。 */
     vTaskStartScheduler();
 

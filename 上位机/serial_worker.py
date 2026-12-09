@@ -54,10 +54,43 @@ def _port_key(dev: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+_USB_HINTS = ("ch340", "ch341", "ch9102", "ch343", "cp210", "ft232", "ftdi",
+              "usb-serial", "usb serial", "usb 串行", "usb enhanced", "silicon labs")
+_BT_HINTS = ("蓝牙", "bluetooth", "bth", "rfcomm")
+
+
+def _is_bluetooth(desc: str) -> bool:
+    """蓝牙虚拟串口：名字里带「蓝牙 / Bluetooth」。这些口平时没有数据，不该默认选中。"""
+    low = (desc or "").lower()
+    return any(h in low for h in _BT_HINTS)
+
+
+def _is_usb_serial(desc: str) -> bool:
+    """真 USB 转串口芯片（CH340/CP210x/FT232 等），链路板子就接在这类口上。"""
+    low = (desc or "").lower()
+    return any(h in low for h in _USB_HINTS)
+
+
+def _port_rank(p) -> Tuple[int, int]:
+    """排序：USB 转串口最前，普通口居中，蓝牙口最后；同类按端口号。"""
+    desc = p.description or ""
+    if _is_bluetooth(desc):
+        group = 2
+    elif _is_usb_serial(desc):
+        group = 0
+    else:
+        group = 1
+    return (group, _port_key(p.device))
+
+
 def list_serial_ports() -> List[str]:
-    """列出当前可见的串口，格式 'COM3 (USB-SERIAL CH340)'。"""
+    """列出当前可见的串口，格式 'COM3 (USB-SERIAL CH340)'。
+
+    顺序经过重排：USB 转串口（CH340/CH9102/CP210x 等）排最前，蓝牙虚拟串口排最后。
+    Windows 重插 USB 会改端口号（COM5→COM8/COM18），用户按名字认口比按号认口可靠。
+    """
     out = []
-    for p in sorted(list_ports.comports(), key=lambda x: _port_key(x.device)):
+    for p in sorted(list_ports.comports(), key=_port_rank):
         desc = (p.description or "").strip()
         # 不少驱动（蓝牙串口就是）把端口号也写进描述，去掉重复的 "(COM3)"
         desc = re.sub(r"\s*\(\s*%s\s*\)\s*$" % re.escape(p.device), "", desc, flags=re.I).strip()

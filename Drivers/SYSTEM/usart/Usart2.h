@@ -58,6 +58,7 @@ typedef struct
     uint32_t tx_frames;         /* 成功投递到 DMA 的帧数 */
     uint32_t tx_reject_full;    /* 没有空槽被拒的帧数 */
     uint32_t tx_dma_te;         /* DMA 传输错误次数 */
+    uint32_t tx_dma_stuck;      /* 关流时 EN 位迟迟不清、放弃本次启动的次数 */
     uint32_t tx_busy;           /* 1 = DMA 正在发送 */
     uint32_t buffered;          /* 当前 FIFO 里的记录条数 */
 } Usart2_Stats_t;

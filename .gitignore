@@ -50,3 +50,5 @@ Projects/.vscode/
 *.lnk
 上位机/_buildtools/__pycache__/
 上位机/__pycache__/
+上位机/_build/
+上位机/dist_console/

@@ -184,7 +184,10 @@ void vAssertCalled( const char * pcFile, unsigned long ulLine );
  *   遥测 512 字、日志 320 字、LVGL 1024 字（与屏幕自检 512 字互斥）
  *   —— 最坏组合约 17 KB；日志任务新增的 1.25 KB 栈靠这里的 4 KB 余量吸收。
  * 依赖：heap_4.c 内的 static uint8_t ucHeap[ configTOTAL_HEAP_SIZE ]。 */
-#define configTOTAL_HEAP_SIZE                       ( ( size_t ) ( 20U * 1024U ) )
+/* 26 KiB：全部任务栈合计约 21.2 KB（含 LINK 任务的 2.5 KB 栈），
+ * 20 KiB 时最后一个 xTaskCreate 必然返回 pdFAIL，调度器不启动、2 s 后被 IWDG 复位。
+ * RAM 总量 128 KB，当前 RW 约 111 KB，抬高 6 KB 后仍有约 9 KB 余量。 */
+#define configTOTAL_HEAP_SIZE                       ( ( size_t ) ( 26U * 1024U ) )
 
 /* 0 = 堆数组由链接器分配（不要求应用自己定义 ucHeap）。 */
 #define configAPPLICATION_ALLOCATED_HEAP            0

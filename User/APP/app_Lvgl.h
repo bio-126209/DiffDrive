@@ -75,7 +75,6 @@ extern uint16_t     g_app_lvgl_lcd_id;          /* 屏幕读回的控制器 ID *
 extern uint16_t     g_app_lvgl_width;           /* LVGL 水平分辨率 */
 extern uint16_t     g_app_lvgl_height;          /* LVGL 垂直分辨率 */
 extern uint8_t      g_app_lvgl_ok;              /* 1 = LVGL 已就绪 */
-extern volatile uint32_t g_app_lvgl_handler_count;  /* lv_timer_handler 调用次数 */
 extern volatile uint32_t g_app_lvgl_flush_count;    /* flush 回调次数 */
 extern volatile uint32_t g_app_lvgl_flush_per_s;  /* 每秒 flush 次数（缓冲块数，非帧数） */
 extern volatile uint32_t g_app_lvgl_fps;          /* 累计平均帧率（自初始化或上次重置以来），非 1 s 窗口 */

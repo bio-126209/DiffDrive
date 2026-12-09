@@ -497,7 +497,18 @@ class MainWindow(QMainWindow):
         ports = SW.list_serial_ports()
         if ports:
             self.cmb_port.addItems(ports)
-        self.cmb_port.setCurrentText(cur)
+        if ports:
+            idx = self.cmb_port.findText(cur)
+            if idx >= 0:
+                self.cmb_port.setCurrentIndex(idx)
+            else:
+                # 记住的端口不在了（重插 USB 会让 CH340 换号，例如 COM5→COM8）
+                # 落到列表第一项：list_serial_ports() 已把 USB 转串口排在蓝牙前面。
+                self.cmb_port.setCurrentIndex(0)
+                if cur.strip():
+                    self._on_log("端口 %s 不在了，已切换到 %s"
+                                 % (cur.strip(), self.cmb_port.currentText()),
+                                 LinkClient.LOG_WARN)
         self.cmb_port.blockSignals(False)
         if not ports:
             self._on_log("没有检测到串口，插线后点「刷新」", LinkClient.LOG_WARN)

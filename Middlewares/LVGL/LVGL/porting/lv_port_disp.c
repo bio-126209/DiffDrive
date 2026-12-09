@@ -19,6 +19,7 @@
  *********************/
 #include "lv_port_disp.h"
 #include "lcd.h"                /* lcddev / lcd_set_window / lcd_write_ram_prepare / lcd_wr_data */
+#include "Dwt.h"                /* lcddev / lcd_set_window / lcd_write_ram_prepare / lcd_wr_data */
 #include <stdbool.h>
 
 /*********************
