@@ -92,6 +92,10 @@
 #include "Usart2.h"
 #endif
 
+/* 板载 SPI NOR（U8，丝印 25Q128）：SPI1 = PB3(SCK)/PB4(MISO)/PB5(MOSI)，片选 PB14。
+   驱动对型号只认容量字节，NM25Q128 / BY25Q128 / GD25Q128 等兼容品可直接用。 */
+#include "w25q128.h"
+
 /* ======================== 串口启动横幅开关 ======================== */
 
 /* T023/V1 C 段：USART1 正常运行时只保留 [NET] 与 [MOTOR] 两类文本，
@@ -544,7 +548,8 @@ BaseType_t App_CreateTasks(void)
     }
 
 #if (APP_BSP_MOTOR_ENABLE != 0)
-    /* 电机控制任务：四键调 B 路目标转速，10 ms PI 闭环，C 路零输出（T023/V1） */
+    /* 电机控制任务：KEY0/KEYUP 调 B 路、KEY1/KEY2 调 C 路目标转速，
+     * 两路各一套 10 ms PI 闭环；链路模式下由 Link_TakeTarget() 统一给 B/C 目标。 */
     ret = App_MotorCtrl_Create();
     if (ret != pdPASS)
     {
@@ -564,6 +569,22 @@ BaseType_t App_CreateTasks(void)
     Link_Init();
 #endif
 #endif
+
+    /* 板载 SPI NOR Flash（U8，丝印 25Q128，型号可能是 NM25Q128 / BY25Q128 等兼容品）：
+     * 初始化 SPI1 与片选 PB14，并读一次 JEDEC ID 打到串口，便于确认真实型号。
+     * 放在调度器启动前、且只有这一处使用 SPI1，任务里直接读写即可。
+     * 不在位时 present=0，不影响其它任务启动（当前无功能依赖这颗 Flash）。 */
+    {
+        uint32_t flash_id;
+
+        W25Q128_Init();
+        flash_id = W25Q128_ReadJedecId();
+        App_Log_Printf("flash: MID=0x%02X TID=0x%02X CAP=0x%02X present=%u\r\n",
+                       (unsigned int)((flash_id >> 16) & 0xFFU),
+                       (unsigned int)((flash_id >> 8) & 0xFFU),
+                       (unsigned int)(flash_id & 0xFFU),
+                       (unsigned int)W25Q128_IsPresent());
+    }
 
 #if (APP_LCD_TEST_ENABLE != 0)
     /* 屏幕自检任务：五色清屏 + 竖屏/横屏图案（T017/V2）。

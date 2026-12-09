@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-09
+
+### 10:00–10:30 · 25Q128 真正启用，文档按代码状态同步
+
+- `Drivers/BSP/SPI/w25q128.c` 的判在位逻辑修正：原写法 `((id >> 16) & 0xFFU) == W25Q_ID_CAPACITY_16MB` 取的是 JEDEC ID 的**厂商字节**（Winbond 0xEF），却拿去比 `0x18`（**容量**字节，在最低 8 位），任何真芯片都会被判「不在位」。改为 `(id & 0xFFU) == 0x18` 且排除全 1（总线悬空），并把各厂商 MID 写进注释：`0xEF` Winbond、`0x0B` XTX、`0x68` Boya、`0xC8` GigaDevice、`0x20` XMC——板载芯片可以是 NM25Q128 / BY25Q128 / GD25Q128 任一，引脚与命令集兼容，驱动不必按型号分支。
+- `W25Q128_Init()` 此前**全工程零调用**（`Boot_Main.c` 只用 `GPIO_Pin_14` 把 CS 钉高），Flash 从上电起从未初始化、PB14 悬空。已在 `User/APP/APP.c` 的 `App_CreateTasks()` 里接入并打印 `flash: MID/TID/CAP/present`。
+- `User/APP/APP.c`、`APP.h` 里 T023 时代留下的「C 路零输出」注释按实际改正：B/C 两路 PI 都在 10 ms 控制拍里跑（`App_MotorCtrl_PathCycle` 对 B、C 各调一次），`w` 角速度有效，差速左右映射由 `LINK_LEFT_IS_B` 决定。
+- 文档：`Agent/CURRENT.md`、`Agent/HANDOFF.md`、`联调.md` 按代码实际状态重写。联调第 3 节改为 12-09 状态并列出 12-08 晚 5 个真 bug；第 4 节登记 T032（USART2 运动控制链路）；4.2 补 T031 上板与 T032 三轮返工、联调排障、探针清理、25Q128 接入；第 5 节索引补 T028~T032 并更新 T027 为「九项全通过」；T027 的 4.1 原文归档到附录 BZ。
+- 验证：`静态核对`（读代码确认两路 PI 调用点、`W25Q128_Init` 无其它调用者、`Demo.uvprojx` 内无 eth/rs485 源文件故 PA2/PA3 可作 USART2）；**未编译、未上板**。
+
 ## 2026-12-08
 
 ### 22:00–次日 00:40 · 链路端到端打通与整机节拍修复

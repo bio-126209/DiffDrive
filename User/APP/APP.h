@@ -11,7 +11,7 @@
   *     ├─ app_Tasks.c/.h  任务基础设施：故障记录/停机 + FreeRTOS 内核钩子
  *     ├─ app_Log.c/.h    统一日志：静态环形队列 + 低优先级任务整行串行输出（仅 APP_LOG_ENABLE != 0）
   *     ├─ app_Led.c/.h    双灯任务：红 500 ms / 绿 200 ms，互斥切换
-  *     ├─ app_MotorCtrl.c/.h  四键 B 路 PI 闭环 + C 路零输出任务（仅 APP_BSP_MOTOR_ENABLE != 0 时创建）
+  *     ├─ app_MotorCtrl.c/.h  四键 B/C 两路 PI 闭环任务（仅 APP_BSP_MOTOR_ENABLE != 0 时创建）
   *     ├─ app_LcdTest.c/.h    TFTLCD 自检：读 ID/五色清屏/图案/横竖屏（仅 APP_LCD_TEST_ENABLE != 0）
   *     ├─ app_Lvgl.c/.h    LVGL v8.3 移植层：显示端口 + GUI 任务 + 最小 UI（仅 APP_LVGL_ENABLE != 0）
   *     ├─ app_Imu.c/.h     IMU：USART6 循环 DMA 接收 + YIS 协议解析 + 快照（仅 APP_IMU_ENABLE != 0）

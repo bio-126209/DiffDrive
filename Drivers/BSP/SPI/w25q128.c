@@ -242,9 +242,20 @@ void W25Q128_Init(void)
     SPI_Init(W25Q_SPI, &spi);
     SPI_Cmd(W25Q_SPI, ENABLE);
 
-    /* 4) 读 ID：容量字节必须是 0x18（16 MB），否则视为不在位 */
+    /* 4) 读 ID：容量字节（最低 8 位）必须是 0x18（2^24 = 16 MB），否则视为不在位。
+     *    不校验厂商字节：NM25Q128 / BY25Q128 / GD25Q128 等与 W25Q128 是
+     *    pin-to-pin 且命令集兼容的替代品，厂商字节各不相同（0xEF / 0x0B / 0x68 / 0xC8 …），
+     *    用厂商字节做判据会把正常芯片判成不在位。
+     *    全 1（0xFFFFFF）是 MISO 被拉高或芯片缺席的典型读数，单独排除。 */
     id = W25Q128_ReadJedecId();
-    s_w25q_present = (((id >> 16) & 0xFFU) == W25Q_ID_CAPACITY_16MB) ? 1U : 0U;
+    if ((id == 0xFFFFFFUL) || ((id & 0xFFU) != W25Q_ID_CAPACITY_16MB))
+    {
+        s_w25q_present = 0U;
+    }
+    else
+    {
+        s_w25q_present = 1U;
+    }
 }
 
 /**
